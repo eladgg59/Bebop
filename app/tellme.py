@@ -184,14 +184,30 @@ def article(topic):
     """The page of Wikipedia about this: {title, extract, fullurl}. None if there is none, and Unknown if nothing there is even close."""
     q = dict(action="query", prop="extracts|pageprops|info", inprop="url", exintro=1, explaintext=1, ppprop="disambiguation")
 
-    def page(title):
-        p = ((ask(titles=title, **q).get("query") or {}).get("pages") or [{}])[0]
+    def good(p):
         return p if not p.get("missing") and not p.get("invalid") and "disambiguation" not in (p.get("pageprops") or {}) and len(p.get("extract") or "") > 60 else None
+
+    def page(title):
+        return good(((ask(titles=title, **q).get("query") or {}).get("pages") or [{}])[0])
     name = topic if re.search(r"[A-Z]", topic) else topic[:1].upper() + topic[1:]
+    found = {}
+
+    def search():
+        try:
+            found["got"] = ask(action="query", list="search", srsearch=topic, srlimit=4, srprop="", srinfo="suggestion|totalhits", generator="search", gsrsearch=topic, gsrlimit=4, exlimit="max",
+                               prop=q["prop"], inprop="url", exintro=1, explaintext=1, ppprop="disambiguation").get("query") or {}    # the found pages come along, so nothing is asked twice
+        except (OSError, ValueError, AttributeError) as e:
+            found["error"] = e
+    job = threading.Thread(target=search, daemon=True)    # at the same time, since most names that aren't famous have no page
+    job.start()
     hit = page(name)    # the exact name, or one that leads to it: "RTX 5080" is part of "GeForce RTX 50 series"
     if hit:
         return hit
-    got = ask(action="query", list="search", srsearch=topic, srlimit=4, srprop="", srinfo="suggestion|totalhits").get("query") or {}
+    job.join(8)
+    if "got" not in found:
+        raise found.get("error") or TimeoutError("the search took too long")
+    got = found["got"]
+    ready = {p.get("title"): p for p in got.get("pages") or []}
     hits = (got.get("searchinfo") or {}).get("totalhits", FEW)
     meant = (got.get("searchinfo") or {}).get("suggestion") or ""    # "quantom physics" finds nothing, but Wikipedia knows what was meant
     if meant and near(topic, meant):
@@ -199,9 +215,9 @@ def article(topic):
         if hit:
             return hit
         got["search"] = (got.get("search") or []) + ((ask(action="query", list="search", srsearch=meant, srlimit=3, srprop="").get("query") or {}).get("search") or [])
-    for found in got.get("search") or []:
-        if near(topic, found["title"]) or len(topic.split()) > 1:
-            hit = page(found["title"])
+    for title in [f["title"] for f in got.get("search") or []]:
+        if near(topic, title) or len(topic.split()) > 1:
+            hit = good(ready[title]) if title in ready else page(title)
             if hit and near(topic, hit["title"], hit["extract"]):
                 return hit
     if hits < FEW:
@@ -369,7 +385,7 @@ def card_box(ui):
                 p.setPen(Qt.NoPen); p.setBrush(c.lighter(130))
                 p.drawPolygon(QPolygonF([QPointF(20, y - 7), QPointF(32, y), QPointF(20, y + 7)]))
             foot = QRectF(16, self.height() - 26, self.width() - 32 - (0 if self.still else 190), 20)
-            ui.text(p, foot, "From Wikipedia, CC BY-SA." + ("" if self.still else " Click here to read all of it."), 12, ui.DIM)
+            ui.text(p, foot, (f"From {got['from']}." if got.get("from") else "From Wikipedia, CC BY-SA.") + ("" if self.still else " Click here to read more." if got.get("from") else " Click here to read all of it."), 12, ui.DIM)
             if not self.still:
                 self.hits.append((foot, lambda: webbrowser.open(got["url"])))
                 self.hud.copy_buttons(self, p, ui)
@@ -377,5 +393,5 @@ def card_box(ui):
         def as_text(self):
             """The whole card as words, for the clipboard."""
             got = self.got
-            return "\n".join([got["title"] + (f": {got['short']}" if got["short"] else ""), "", *[f"{n}: {v}" for n, v in got["facts"]], *([""] if got["facts"] else []), *got["story"], "", f"From Wikipedia: {got['url']}"])
+            return "\n".join([got["title"] + (f": {got['short']}" if got["short"] else ""), "", *[f"{n}: {v}" for n, v in got["facts"]], *([""] if got["facts"] else []), *got["story"], "", f"From {got.get('from') or 'Wikipedia'}: {got['url']}"])
     return Topic

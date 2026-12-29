@@ -69,6 +69,7 @@ STATES = {"idle": ("Ready", "#35d6ff"), "thinking": ("Thinking", "#ffb84d"),
           "alarm": ("Time's up", "#ff6f9f")}
 SKY = "#04101d", "#0c4a72", "#0b3358", "#0a4a55"    # skin.py changes these, with ACCENTS and STATES
 FRAME = (14, 46, 72, 205), (5, 20, 36, 215)
+CARD_AGAIN = re.compile(r"(?:(?:make|create|show|give|draw)(?: me)? |put (?:it|that|this) (?:on|in) )(?:a |the |that )?card(?: (?:of|for|about|with|on) (?:it|that|this|him|her|them))?|(?:make|turn) (?:it|that|this) (?:into )?a card")
 DEFAULT = [
     ["stats", 0, 0, 6, 6, 0], ["core", 6, 0, 12, 9, 0], ["clock", 18, 0, 6, 3, 0],
     ["timers", 18, 3, 6, 5, 3], ["brain", 0, 6, 6, 5, 5], ["todo", 18, 8, 6, 8, 2],
@@ -1798,6 +1799,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats):
         self.overdrive = data["overdrive"]    # his other look, see skin.py
         skin.wear(sys.modules[__name__], self.overdrive)
         self.skin_at, self.typed = 0.0, False    # when the look changed, if nothing else was asked since. typed: is this request from the keyboard?
+        self.told_of = None, 0.0    # the last topic he told about, and when
         self.tour = None    # the card with a topic that he's reading from now: (what its parts are called, the box)
         self.slow_told = False    # did he say that the model runs on the processor
         self.picked_at = 0.0    # when he last chose a video for the user
@@ -2725,6 +2727,10 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats):
         if topic:
             self.stop(quiet=True)
             return self.begin(line, lambda task: self.find_topic(task, topic))
+        how = webfind.asks(line)
+        if how and not people.mentioned(line):
+            self.stop(quiet=True)
+            return self.begin(line, lambda task: self.find_way(task, how))
         tycoon = devtycoon.wants(line)
         if tycoon == "on":
             return self.start_playing(devtycoon)
@@ -3183,6 +3189,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats):
         self.bar.finish(topic["title"] if topic else line)
         if topic:
             self.show_topic(topic, job)
+            self.told_of = topic, time.time()
         elif self.voice:
             self.speak(spoken or line)
         elif task and not task.playing:    # without his voice, a small sound tells how it went
@@ -3257,6 +3264,13 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats):
     # ---- his look and his small sounds
     def about_himself(self, line):
         """True if this was about one of those, and is done."""
+        (topic, at), self.told_of = self.told_of, (None, 0.0)
+        if topic and time.time() - at < 180 and CARD_AGAIN.fullmatch(actions.plain(line).strip(" ?!.")):    # the card is ready, no model has to draw it
+            self.stop(quiet=True)
+            self.show_float(topic["title"], topic)
+            self.told_of = topic, at
+            self.answer_now("Here's the card.")
+            return True
         look, small = skin.wants(line, self.overdrive, time.time() - self.skin_at < 180), sounds.wants(line)
         if look:
             self.set_overdrive(look == "on")
@@ -3317,10 +3331,12 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats):
         task.trail.append(("looked", why))
         results, online = webfind.look(topic, unknown)
         task.check()
-        said = webfind.answer(task.from_results(webfind.RULES, webfind.question(topic, results)), results) if results else ""
+        said = webfind.answer(task.from_results(webfind.RULES, webfind.question(topic, results)), results) if results else None
         task.trail.append(("looked", f"web: {len(results)} results, {'answered from them' if said else 'nothing about it'}" if online or results else "the search didn't answer"))
         if said:
-            return task.in_english(said)
+            said["text"] = task.in_english(said["text"])
+            task.topic = webfind.card(name, said)
+            return f"From {said['sites']}: {said['text']}"
         task.check()
         said = self.from_notes(task, people.about(people.match(topic), topic))
         if said:
@@ -3329,6 +3345,23 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats):
             return f"I found nothing about {name} on Wikipedia, on the web or in my notes about your friends." if online else f"Wikipedia has no page about {name}, my notes about your friends have nothing, and the web search didn't answer. Try again in a bit."
         task.no_look = True    # it's about the world, not about the screen
         raise hands.AskModel
+
+    def find_way(self, task, how):
+        """"How to ... in ...": from the web, since the model makes such things up. It answers by itself only if the web has nothing."""
+        try:
+            results = webfind.web(how, 1100)[:webfind.MOST]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            results = []
+            task.trail.append(("looked", f"the search didn't answer: {type(e).__name__}: {e}"))
+        task.check()
+        said = webfind.answer(task.from_results(webfind.HOW_RULES, webfind.question(how, results, "The question")), results) if results else None
+        task.trail.append(("looked", f"web: {len(results)} results, {'answered from them' if said else 'nothing about it'}"))
+        if not said:
+            task.no_look = True
+            raise hands.AskModel
+        said["text"] = task.in_english(said["text"])
+        task.topic = webfind.card(how[:1].upper() + how[1:], said)
+        return f"From {said['sites']}: {said['text']}"
 
     @staticmethod
     def from_notes(task, notes):

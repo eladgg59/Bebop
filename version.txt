@@ -1,3 +1,5 @@
-5
-- Bebop can update himself: he looks for a new version when he starts, and asks first.
-- The monthly limit for Claude is now in "my settings.txt".
+6
+- "How to ... in ..." questions are answered from the web, with a card.
+- Looking things up is quicker.
+- Say "overdrive" again to end it.
+- The glowing ball uses less of the processor.

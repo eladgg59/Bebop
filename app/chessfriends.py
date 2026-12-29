@@ -141,7 +141,7 @@ class Friends:
 
     def __init__(self, tell, brain):
         self.tell, self.brain, self.stopped, self.games, self.lock = tell, brain, threading.Event(), {}, threading.Lock()
-        self.closed = set()    # games that Lichess doesn't let him play
+        self.closed = set(load().get("leave") or [])    # games that Lichess doesn't let him play, also from before he was restarted
         self.no_chat = 0    # no lines before this time, because Lichess asked for a break
         self.name, self.taken = load().get("name", ""), {}    # taken: challenges he accepted, and when
         note(f"---- on as {self.name}")
@@ -308,9 +308,13 @@ class Friends:
                     if e.code == 404:
                         break
                     refused = refused + 1 if e.code == 400 else 0
-                    if refused >= REFUSED:    # it once asked every 5 seconds for hours, for a game from the lobby
-                        note(f"{game} can't be played by a bot, so I leave it alone: {e.read()[:150].decode('utf-8', 'replace')}")
+                    said = e.read()[:150].decode("utf-8", "replace") if refused else ""
+                    never = "Bot API" in said    # Lichess says it plainly, so there's no need to ask again
+                    if refused >= REFUSED or never:    # it once asked every 5 seconds for hours, for a game from the lobby
+                        note(f"{game} can't be played by a bot, so I leave it alone: {said}")
                         self.closed.add(game)
+                        if never:
+                            keep(leave=((load().get("leave") or []) + [game])[-20:])
                         break
                     tries += 1
                     self.stopped.wait(65 if e.code == 429 else BREAK)

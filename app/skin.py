@@ -2,6 +2,7 @@
 
 A look is only a set of colors plus three thin rings around his ball, so it costs next to nothing. The change itself is a ring of the new look
 that grows over the old one for less than a second. Both pictures are made once, so nothing under it is drawn meanwhile."""
+import difflib
 import re
 
 from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer
@@ -27,9 +28,11 @@ IT = re.compile(r"(?:turn|switch|shut) (?:it|this|that)(?: back)? off(?: again)?
 
 
 def wants(line, now=False, just=False):
-    """"on", "off" or "". now: is it on? just: was that the last thing he asked for, so that "turn it off" means this?"""
-    t = re.sub(r"^(?:(?:sorry|wait|oh|i said|i meant|i mean|not that)\b[, ]*)+", "", actions.plain(line)).strip(" ?!.")
-    if now and (HEARD.fullmatch(t) or just and IT.fullmatch(t)):
+    """"on", "off" or "". now: is it on? Then only its name ends it. just: was that the last thing he asked for, so that "turn it off" means this?"""
+    t = actions.plain(line)
+    t = " ".join("overdrive" if len(w) > 7 and w != "override" and difflib.SequenceMatcher(None, w, "overdrive").ratio() >= .8 else w for w in t.split())    # "overdirive off"
+    t = re.sub(r"^(?:(?:sorry|wait|oh|i said|i meant|i mean|not that)\b[, ]*)+", "", t).strip(" ?!.")
+    if now and (re.fullmatch(NAME, t) or HEARD.fullmatch(t) or just and IT.fullmatch(t)):
         return "off"
     return "off" if OFF.fullmatch(t) else "on" if ON.fullmatch(t) else ""
 
