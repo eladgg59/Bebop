@@ -1,5 +1,3 @@
-6
-- "How to ... in ..." questions are answered from the web, with a card.
-- Looking things up is quicker.
-- Say "overdrive" again to end it.
-- The glowing ball uses less of the processor.
+7
+- Quick commands is now Shortcuts: make your own buttons with New, and change them with Edit.
+- A button can open or close programs, open websites or tell Bebop something.

@@ -80,6 +80,8 @@ Say "Hey Bebop" and then what you want. The first time, he downloads a speech mo
 
 **Ctrl+Alt+X stops him at any time.**
 
+The **Shortcuts** panel has your own buttons. **New** makes one that opens or closes programs, opens websites or tells Bebop something, and **Edit** changes them.
+
 The **Abilities** page has reminders, weather, news, routines, Gmail (he only reads and saves drafts), Google Calendar and PC care.
 
 He plays Bloons TD 6, Game Dev Tycoon, Plague Inc, and chess against the bots on chess.com. He tries other games by looking at the screen, with mixed results. Some games need a mod, and he tells you when.
@@ -110,7 +112,7 @@ Keys and passwords are saved locked to your Windows account. Your chats and logs
 
 Each time you open `start Bebop.bat`, he looks on this page for a new version. If there is one, he shows what's new and asks: **Y** installs it, **N** asks again next time, **S** skips that version.
 
-- Your settings, keys, chats and layout stay.
+- Your settings, keys, chats, layout and shortcuts stay.
 - If you changed his character texts, a game guide or a sound, he keeps yours and puts the new one beside it.
 - If an update fails, he puts the old version back.
 - Changes you made in the `.py` files are replaced.

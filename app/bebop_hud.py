@@ -44,6 +44,7 @@ import pc
 import playany
 import chessfriends
 import sensors
+import shortcuts
 import sight
 import skin
 import skydive
@@ -1142,20 +1143,59 @@ class Todo(Panel):
 
 
 class Commands(Panel):
-    title = "Quick commands"
-    LIST = [("Apple Music", "open apple music"), ("Discord", "open discord"), ("Steam", "open steam"), ("YouTube", "open youtube"),
-            ("Downloads", "open downloads"), ("Task Manager", "open task manager"), ("Screenshot", "take a screenshot"), ("Lock PC", "lock the pc")]
+    """His shortcut buttons, see shortcuts.py. A click runs one, a right click changes it."""
+    title = "Shortcuts"
+    changing, first = False, 0    # does a click change the button now, and which one comes first if there are too many
+
+    def build(self):
+        self.tiles = []
 
     def draw(self, p, r):
+        self.tiles = []
+        rows = self.hud.shortcuts
+        if not self.editing and not self.still:
+            x = self.width() - (46 if self.floating else 16)
+            for label, fn, wide in (("Done" if self.changing else "Edit", self.flip, 52), ("New", self.hud.edit_shortcut, 48)):
+                x -= wide
+                self.button(p, QRectF(x, 10, wide - 6, 24), label, fn, "#ffb84d" if label == "Done" else None, px=13)
+        if not rows:
+            return text(p, QRectF(r.x(), r.y(), r.width(), 24), "Press New to make a button", 14, DIM)
         cols = max(1, int((r.width() + 7) // 92))
         if cols > 2 and r.height() > 150:
             cols = max(2, int((r.width() + 7) // 112))
-        rows = max(1, int((r.height() + 7) // 37))
-        shown = self.LIST[:cols * rows]
-        rows = math.ceil(len(shown) / cols)
-        bw, bh = (r.width() - 7 * (cols - 1)) / cols, min(46, (r.height() - 7 * (rows - 1)) / rows)
-        for i, (label, cmd) in enumerate(shown):
-            self.button(p, QRectF(r.x() + i % cols * (bw + 7), r.y() + i // cols * (bh + 7), bw, bh), label, lambda cmd=cmd: self.hud.say(cmd))
+        room = cols * max(1, int((r.height() + 7) // 37))
+        self.first = self.first if self.first < len(rows) and len(rows) > room else 0
+        shown = rows[self.first:self.first + (room - 1 if len(rows) > room > 1 else room)]
+        cells = len(shown) + (len(rows) > room > 1)
+        lines = math.ceil((room if len(rows) > room else cells) / cols)
+        bw, bh = (r.width() - 7 * (cols - 1)) / cols, min(46, (r.height() - 7 * (lines - 1)) / lines)
+        spot = lambda i: QRectF(r.x() + i % cols * (bw + 7), r.y() + i // cols * (bh + 7), bw, bh)
+        for i, s in enumerate(shown):
+            col = None if s["color"] is None else ACCENTS[s["color"]]
+            self.button(p, spot(i), s["name"], lambda s=s: self.hud.edit_shortcut(s) if self.changing else self.hud.run_shortcut(s), "#ffb84d" if self.changing else col)
+            self.tiles.append((spot(i), s))
+        if cells > len(shown):
+            self.button(p, spot(len(shown)), "More", lambda n=self.first + len(shown): setattr(self, "first", n if n < len(rows) else 0), DIM)
+
+    def flip(self):
+        self.changing = not self.changing
+
+    def mouseMoveEvent(self, e):
+        super().mouseMoveEvent(e)
+        s = next((s for r, s in self.tiles if r.contains(e.position())), None)
+        tip = "" if not s or self.editing else "Click to change it" if self.changing else shortcuts.describe(s)
+        if tip != self.toolTip():
+            self.setToolTip(tip)
+
+    def mousePressEvent(self, e):
+        s = next((s for r, s in self.tiles if r.contains(e.position())), None)
+        if e.button() != Qt.RightButton or not s or self.editing:
+            return super().mousePressEvent(e)
+        m = self.hud.menu()
+        m.addAction("Change", lambda: self.hud.edit_shortcut(s))
+        m.addAction("Move earlier", lambda: self.hud.move_shortcut(s, -1))
+        m.addAction("Move later", lambda: self.hud.move_shortcut(s, 1))
+        m.exec(e.globalPosition().toPoint())
 
 
 class Music(Panel):
@@ -1743,7 +1783,7 @@ class Loading(str):
     """The model that is loading now. Each one is its own object, so an older one that ends late doesn't count."""
 
 
-class Hud(QWidget, abilities_page.Abilities, floats.Floats):
+class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts):
     answered = Signal(int, str, bool)
     local_seen = Signal(str, str)
     please = Signal(object)    # runs a function on the window's own thread
@@ -1761,6 +1801,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats):
         self.panels, self.buttons, self.backdrop = [], [], None
         self.cards, self.page = [], False    # the boxes of the Abilities page, and if that page is open
         self.card_kinds = abilities_page.cards(sys.modules[__name__])
+        self.shortcuts_ready(sys.modules[__name__])
         self.log = [("Bebop", yours.fill("Hey $OWNER. Type to me, or say \"Hey Bebop\" and what you want. Ctrl+Alt+X stops me any time."))]
         self.task, self.mic_ok, self.model, self.loading = None, None, "", ""
         self.history, self.done, self.net = [], [], []
@@ -2717,6 +2758,8 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats):
             self.stop(quiet=True)
             return self.begin(line, lambda task: task.direct("steam sales", lambda: task.steam_sales(sales)))
         if self.task and self.task.diving and not self.beside_work(line) and not playany.chess(line) and self.while_diving(line):
+            return
+        if not routine and self.about_shortcuts(line):    # a step of a shortcut can't start another one, so it never goes in circles
             return
         if self.ability(line):
             return

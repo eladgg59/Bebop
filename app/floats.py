@@ -24,7 +24,7 @@ NAMES = {
     "timers": (r"timers?|countdowns?|time left(?: on my timers?)?", ""),
     "todo": (r"to[- ]?do'?s?(?: list)?|to[- ]?do lists?|tasks?(?: list)?", "list"),
     "notes": (r"notes?|notepad notes", ""),
-    "commands": (r"(?:quick )?commands|quick buttons", ""),
+    "commands": (r"(?:quick )?commands|(?:quick|shortcut) buttons|short ?cuts?", "buttons"),
     "music": (r"music (?:controls?|buttons)|volume buttons", "music|music player"),
     "brain": (r"models?(?: usage| limits?)?|(?:requests|questions)(?: left| today)?|(?:haiku|gemini)(?:'s)? (?:usage|limit|requests)", "brain|haiku|gemini"),
     "activity": (r"activity|what (?:you|he|bebop) (?:did|have done|has done|'ve done)|what you(?:'ve| have) done", ""),

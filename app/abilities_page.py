@@ -157,7 +157,8 @@ class Abilities:
             return self.next_step.stop()
         if self.task or self.bar.question:
             return
-        self.say(self.queue[0], routine=True)
+        step = self.queue[0]
+        self.shortcut_steps(*step) if isinstance(step, tuple) else self.say(step, routine=True)    # some steps of a shortcut, or something to say
         if self.queue:
             self.queue.pop(0)
 
