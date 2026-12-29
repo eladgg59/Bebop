@@ -1,0 +1,31 @@
+# How Bebop plays Slay the Spire 2. Claude wrote this. Change anything you like, he reads it every time he starts to play.
+# Lines that start with # are only notes. Keep the names in [brackets].
+# speed is "turns" if the game waits for you, or "fast" if it goes on by itself.
+
+[about]
+A card game with fights in turns. You climb a tower, add cards to your deck and beat a boss at the end of each act.
+
+[goal]
+Beat the boss of the last act with the HP you have. HP carry over from fight to fight.
+
+[speed]
+turns
+
+[controls]
+Drag a card onto an enemy to play it, E ends the turn.
+
+[tips]
+Look at what the enemies will do this turn. If they attack hard, block. If they don't attack, use all your energy on damage.
+Killing an enemy is the best block. Hit the one that you can kill first, not all of them a little.
+Play cards that make enemies Vulnerable before your attacks.
+Play powers early in long fights. Use up your energy every turn.
+Keep the deck small. Take a card only if it's clearly better than what you have, otherwise take none.
+Early you need good attacks. Later you need block and something that makes you stronger over time.
+Fight elites only with more than 60% HP, they give relics.
+At a rest site, rest below half HP, otherwise upgrade your best card.
+In shops, removing a Strike or Defend is one of the best things to buy.
+Use potions in elite and boss fights, or when you'd die.
+Ironclad is the easiest character, because he heals after every fight.
+
+[screens]
+

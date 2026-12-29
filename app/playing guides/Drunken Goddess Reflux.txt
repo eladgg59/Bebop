@@ -1,0 +1,25 @@
+# How Bebop plays Drunken Goddess Reflux. Claude wrote this. Change anything you like, he reads it every time he starts to play.
+# Lines that start with # are only notes. Keep the names in [brackets].
+# The drinking itself is worked out in goddess.py. This text is for the screens that goddess.py doesn't know.
+
+[about]
+A drinking game in a bar in hell. You sit across from the demon Femme Soule. Three glasses get shuffled, you take one and she takes one of the others. Whoever reaches their limit first pukes and loses.
+
+[goal]
+Make Femme reach her limit before you reach yours. Three won matches finish a level.
+
+[speed]
+turns
+
+[controls]
+Mouse: click glasses, cards and buttons. Space goes on when somebody talks. Between matches you walk with w, a, s, d, look with the mouse and press e to use things. Esc is the pause menu.
+
+[tips]
+Reaching your limit exactly already counts as losing.
+Never click Delete Save Data, Quit Game, Discord, X or Report a Bug.
+When Femme asks what you want, choose Challenge Femme.
+If there is a Skip button, click it.
+If a story question has several answers, take the one that keeps the game going.
+
+[screens]
+The board on the right shows FEMME and YOU: the big number is what somebody drank, the small one below it is the limit. Top right: level, round and turn. Left: your coins. Bottom: your cards. Bottom right: the button that goes on.

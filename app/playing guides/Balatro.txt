@@ -1,0 +1,29 @@
+# How Bebop plays Balatro. Claude wrote this. Change anything you like, he reads it every time he starts to play.
+# Lines that start with # are only notes. Keep the names in [brackets].
+# speed is "turns" if the game waits for you, or "fast" if it goes on by itself.
+
+[about]
+A card game. You play poker hands for points and have to reach the score of each blind. Between the blinds you buy jokers in a shop.
+
+[goal]
+Beat the boss blind of ante 8.
+
+[speed]
+turns
+
+[controls]
+Click cards to choose them, then Play Hand or Discard.
+
+[tips]
+Points are chips times mult. Jokers win the game, so in the first shops a joker that gives mult comes before everything else.
+Pick one kind of hand and build on it. Flush is the easiest, full house is simple, straights are hard.
+Buy planet cards for the hand you play most.
+Keep $25 when you can: every $5 you hold after a round gives $1 more, up to $5.
+Jokers with X mult are the strongest later. A joker that needs many rounds to grow is only good when you're safe.
+Discard as many useless cards at once as you can, up to 5.
+If you need more than two hands for a blind, you're too weak: buy jokers or planets, don't save.
+Don't skip blinds. You lose the money and the shop.
+Read what the boss blind does and don't play the hand that it blocks.
+
+[screens]
+

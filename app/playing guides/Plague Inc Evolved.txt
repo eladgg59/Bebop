@@ -1,0 +1,40 @@
+# How Bebop plays Plague Inc Evolved. Claude wrote this. Change anything you like, he reads it every time he starts to play.
+# Lines that start with # are only notes. Keep the names in [brackets].
+# choices is what he decides himself at the start of a game. He invents the name, and he picks one of the others.
+# speed is "turns" if the game waits for you, or "fast" if it goes on by itself.
+
+[about]
+A strategy game on a world map. It goes on by itself, day after day, and you spend points on upgrades in a menu.
+
+[goal]
+Win the scenario before the cure bar at the bottom is full.
+
+[speed]
+fast
+
+[controls]
+Mouse only. Click bubbles on the map to pop them. The DISEASE button at the bottom left opens the upgrades. The four small buttons under the date at the top right are pause, play, fast and very fast.
+
+[choices]
+name = your plague
+plague = Bacteria | Virus | Fungus
+difficulty = Casual | Normal | Brutal
+genes = keep them as they are | change one gene
+first country = China | India | Egypt | Brazil | Canada | Russia | South Africa | Indonesia
+
+[tips]
+Before the game: click your plague and Continue, change at most one gene and click Continue, click your difficulty and Continue, then your name and Play.
+At the start click your first country on the map, then close the news window with its OK button.
+A window with an OK button stops everything. Close it before anything else.
+If the pause sign under the date is lit, the game stands still: click the play or fast button right beside it.
+Don't click the "..." of a country and don't open WORLD, they only show data. If you're in there, close it with the X.
+Pop every bubble on the map at once, they give the points that you spend. Orange and red ones are worth the most.
+Open the upgrade menu whenever you have enough points for something, buy, and close it again.
+First buy what makes you spread everywhere. Stay quiet and unnoticed until every country is reached.
+Islands and cold countries that are far away are the hardest to reach, so choose upgrades that help there early.
+Keep some points saved for later, and only turn serious when the whole map is reached.
+If the cure bar grows fast, buy what slows it down.
+Close news windows with their button, they're only information.
+
+[screens]
+Bottom left: DISEASE with your points. Bottom middle: the country you clicked last. Bottom right: WORLD with the cure in percent. Top right: the date, and under it pause, play and fast. Top left: the news.

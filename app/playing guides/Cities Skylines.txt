@@ -1,0 +1,32 @@
+# How Bebop plays Cities Skylines. Claude wrote this. Change anything you like, he reads it every time he starts to play.
+# Lines that start with # are only notes. Keep the names in [brackets].
+# speed is "turns" if the game waits for you, or "fast" if it goes on by itself.
+
+[about]
+A city building game. You draw roads, choose where people live, shop and work, and give them power and water.
+
+[goal]
+Grow the population to the next milestone without running out of money.
+
+[speed]
+fast
+
+[controls]
+Space pauses. 1, 2 and 3 change the speed. The tools are in the bar at the bottom: roads, zones, power, water, garbage, health and so on. Click a tool, then an item in the row above it, then the map. A road needs a click for its start and one for its end. Escape or right click lets go of a tool. WASD moves the view, the mouse wheel zooms.
+
+[choices]
+name = your city
+
+[tips]
+Pause before you build a lot.
+Start with one road from the highway, then a few blocks of small roads.
+First zone homes, that's the green one. A new city wants nothing else.
+Then power: a wind turbine or a power plant, joined to the houses with power lines.
+Then water: a pump upstream, a drain pipe downstream, and pipes under all streets. Never put the pump behind the drain.
+The bars at the bottom show what people want: green is homes, blue is shops, yellow is work. Zone what is high.
+Put industry away from homes, and never next to the water pump.
+Watch the money at the bottom. If it falls, stop building and lower the budgets of power and water.
+Add garbage, a clinic, a school, fire and police only when they unlock and the city can pay for them.
+
+[screens]
+Bottom middle: the money, the population and the three demand bars. Bottom: the tools. Symbols over houses say what's missing.

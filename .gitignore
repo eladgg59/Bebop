@@ -1,0 +1,25 @@
+# Everything Bebop saves about you stays out of git: keys, chats, logs, layout, screenshots of games.
+*.json
+*.tmp
+app/*.txt
+!app/bebop persona.txt
+!app/game persona.txt
+app/btd6/
+app/devtycoon/
+app/playing/
+app/voice id/
+app/my alarm.*
+app/cpu temperature/setup log.txt
+app/hand test/*.txt
+app/eye tracking/*.txt
+/model.txt
+/whisper.bat
+/whisper/
+
+# Downloaded parts
+env/
+__pycache__/
+*.pyc
+*.task
+*.bin
+*.gguf

@@ -1,0 +1,28 @@
+# How Bebop plays Papers Please. Claude wrote this. Change anything you like, he reads it every time he starts to play.
+# Lines that start with # are only notes. Keep the names in [brackets].
+# speed is "turns" if the game waits for you, or "fast" if it goes on by itself.
+
+[about]
+You are a border inspector. People come to your booth with papers, and you decide who may enter.
+
+[goal]
+Earn enough to keep your family fed and warm: 5 credits for every person you handle correctly.
+
+[speed]
+fast
+
+[controls]
+Mouse only. Drag papers from the counter to the desk at the bottom right to read them. Click the horn or speaker at the top to call the next person. The bar at the right edge of the desk pulls out the stamps: put the passport under the green stamp to approve or the red one to deny, click the stamp, then drag the papers back to the person. The red button with the ! at the bottom right starts the inspection: click two things that don't match.
+
+[tips]
+Read the bulletin at the start of each day. It has the rules for today, and they change every day.
+Check every passport: the expiry date, the photo, the sex, and if the issuing city belongs to that country. The rulebook has the cities.
+If there are more papers, compare the name, the number and the dates on all of them.
+Compare the weight and the reason for the visit with the entry permit when there is one.
+If something is wrong, deny. If everything fits, approve. When you aren't sure and time is short, decide anyway.
+The first two mistakes each day only give a warning, later ones cost money.
+Always give all the papers back after stamping.
+At the end of the day pay for the rent first, then food and heat.
+
+[screens]
+Top: the street with the line and the horn. Left: the person in the booth and the counter. Right: your desk with the papers. The clock and the date are at the bottom left.

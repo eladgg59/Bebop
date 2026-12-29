@@ -1,2 +1,143 @@
 # Bebop
-AI assist boi
+
+Bebop is a desktop assistant for Windows with a big mouth. You type or say "Hey Bebop", and he opens programs, controls your music and YouTube, sets timers, finds your files, looks at your screen, clicks things for you, and plays some games by himself.
+
+![Bebop's window](docs/screenshot.png)
+
+## What you need
+
+- Windows 10 or 11, 64-bit
+- Python 3.11, 64-bit (step 1)
+- About 3 GB of free space, more if you add a local model
+- **One brain for Bebop**, either of these:
+  - a Claude or Gemini key. Works on any PC. Gemini has a free plan.
+  - a model on your own PC. Free and private, but it needs a good graphics card.
+- A microphone if you want to talk to him. Typing works without one.
+
+## Setup
+
+### 1. Install Python 3.11
+
+Press the Windows key, type `cmd`, press Enter, and paste this:
+
+```
+winget install -e --id Python.Python.3.11
+```
+
+Other versions can be installed too. Bebop picks 3.11 by himself.
+
+### 2. Get Bebop
+
+On this page click **Code**, then **Download ZIP**. Right-click the zip, choose **Extract All**, and put the folder somewhere you can write, such as `C:\Bebop`. Don't use `Program Files`.
+
+### 3. Start him
+
+Double-click `start Bebop.bat`. If Windows warns you about a downloaded file, click **More info**, then **Run anyway**.
+
+The first start downloads his parts, which can take some minutes. Then he asks for your name, your pronouns and your headset. After that his window opens. Later starts are quick.
+
+### 4. Give him a brain
+
+Simple commands such as "open YouTube", "set a timer for 5 minutes" or "volume up" already work. For everything else, do A, B or both.
+
+**A. An online model.** Find the **Models** panel on the left and click **Add key** next to a model.
+
+| Model | Where to get the key | Price |
+| --- | --- | --- |
+| Claude Haiku 5.5 | [Claude keys](https://platform.claude.com/settings/keys), after adding [credit](https://platform.claude.com/settings/billing) | Paid. Bebop stops at 20 ₪ a month (about $6) |
+| Gemini 3.8 Flash | [Google AI Studio](https://aistudio.google.com/apikey) | Free plan |
+| Gemma 4 26B, only for reading files | [Cloudflare Workers AI](https://dash.cloudflare.com/?to=/:account/ai/workers-ai), **Use REST API** | Free plan |
+
+One key is enough. A Claude subscription is not the same as API credit. To change the monthly limit, edit `MONTH_ILS` in `app\brains.py`.
+
+> A key is like a password. Paste it only into Bebop, never into a chat or a GitHub issue.
+
+**B. A model on your PC.**
+
+1. Install [LM Studio](https://lmstudio.ai).
+2. In LM Studio, search for **Qwen3.5** and download a version that can see pictures. The 4B used about 3 GB of graphics memory when we measured it, the 9B about 10 GB. The 9B is clearly better.
+3. Open the **Developer** tab and turn on **Start server**.
+4. In Bebop's **Models** panel, click **Local model**.
+
+Without LM Studio, Bebop says at every start that he couldn't open it. If you only use a key, ignore that.
+
+### 5. Talk to him
+
+Say "Hey Bebop" and then what you want. The first time, he downloads a speech model (about 500 MB), so give him a few minutes. He understands English.
+
+## Try these
+
+- "Open YouTube and find a video about black holes"
+- "Remind me to call Mom at 7"
+- "What's on my screen?"
+- "Find my history essay"
+- "Put Discord on the left half"
+- "Tell me about Batman" (a card with facts and pictures from Wikipedia)
+- "Overdrive" (a different look)
+- "Switch the model to Gemini"
+- "Stop"
+
+**Ctrl+Alt+X stops him at any time.**
+
+The **Abilities** page has reminders, weather, news, routines, Gmail (he only reads and saves drafts), Google Calendar and PC care.
+
+He plays Bloons TD 6, Game Dev Tycoon, Plague Inc, and chess against the bots on chess.com. He tries other games by looking at the screen, with mixed results. Some games need a mod, and he tells you when.
+
+## Before you let him loose
+
+- He really moves your mouse and types. He asks before he deletes, sends, buys, installs or shuts down, but he can still make mistakes. Watch him at first.
+- He swears and roasts you. Change that in `app\bebop persona.txt` and `app\game persona.txt`.
+- He was built for one person's PC. On yours some things may not work.
+
+## What leaves your PC
+
+| What | Where it goes |
+| --- | --- |
+| Your requests, and pictures of your screen when he looks at it | Claude or Gemini, if you chose one. With the local model, nowhere |
+| What he says out loud | Microsoft's online voice |
+| The text of a file you ask about | Cloudflare, if you added the Gemma key. Claude, only after you say yes. Otherwise it stays on your PC |
+| Searches, songs, weather and news | The site that answers, such as YouTube, Apple, Open-Meteo, Google News or Wikipedia |
+| Your microphone, webcam and clipboard | Nowhere. They stay on your PC |
+
+On Gemini's free plan, Google may use what you send to improve its products.
+
+Keys and passwords are saved locked to your Windows account. Your chats and logs are saved as plain text in the `app` folder. **Don't share a copy of the folder after you've used it.** Share the GitHub page instead.
+
+## Settings
+
+Open `app\my settings.txt`, change it, save, and restart Bebop.
+
+| Setting | Meaning |
+| --- | --- |
+| `name`, `pronouns` | What he calls you |
+| `headset` | Part of your headset's name. He then uses it, and you can talk over him |
+| `server` | Where the local model answers. LM Studio uses port 1234 |
+| `country` | Two letters, for looking up songs |
+
+## Extras, only if you want them
+
+- **Hand control:** open `app\hand test\start hand test.bat` once. It needs a webcam.
+- **Eye tracking (experiment):** open `app\eye tracking\start eye tracking.bat`. It works on its own and needs a webcam.
+- **CPU temperature:** open `app\cpu temperature\install.bat`. It asks for administrator rights, because it installs a sensor driver. `remove.bat` takes it away, except the driver.
+- **Faster speech recognition:** if you already run [whisper.cpp](https://github.com/ggml-org/whisper.cpp)'s `whisper-server` on port 8080, Bebop uses it. He also starts it himself if there is a `whisper.bat` beside `start Bebop.bat`.
+- **Your own sounds:** put other .wav files with the same names in `app\sounds`. For the alarm, put `my alarm.mp3` in the `app` folder.
+
+## If something goes wrong
+
+| What you see | What to do |
+| --- | --- |
+| "Bebop needs Python 3.11" | Do step 1, then open `start Bebop.bat` again |
+| "Something went wrong" in the black window | Check your internet and open the file again. If it stays, delete `app\env` and try once more |
+| He opens but can't hear or talk | Close him and open `start Bebop.bat` again. Then look in `app\ears error.txt` |
+| He hears you badly | Set the right microphone as the default in Windows, or fill in `headset` |
+| "its server is off" | Turn on **Start server** in LM Studio |
+| The local model isn't found | Check that `server` in `app\my settings.txt` has LM Studio's port |
+| He is very slow with the local model | Set GPU offload to the maximum in LM Studio, or use a smaller model |
+| "has no credit left" | Add credit on the Claude billing page, or use Gemini |
+| Nothing happens at all | Look in `app\check.txt`. It lists what works on your PC |
+
+If you ask for help, read a log before you post it. `last chats.txt` and `last tasks.txt` have your own words in them.
+
+## Remove him
+
+Close Bebop, run `app\cpu temperature\remove.bat` if you installed that, and delete the folder. The speech model stays in `C:\Users\<you>\.cache\huggingface`.
