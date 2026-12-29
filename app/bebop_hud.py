@@ -53,6 +53,7 @@ import sounds
 import speech
 import tabletfront
 import tellme
+import webfind
 
 HERE = Path(__file__).parent
 SAVE = HERE / "my layout.json"
@@ -134,6 +135,7 @@ class Panel(QWidget):
     """A box on the grid. It draws its frame and handles moving and resizing."""
     title = "Panel"
     floating = None    # the window around it, when it's a card on the screen
+    still = False    # True while a picture of it is made for the clipboard: then no buttons
     guest = False    # only there for a card, not part of his layout
 
     def __init__(self, hud, item):
@@ -224,7 +226,7 @@ class Panel(QWidget):
             p.setClipPath(path)
         self.draw(p, self.body())
         p.restore()
-        if self.floating:
+        if self.floating and not self.still:
             x = self.close_box()
             text(p, x, "×", 21, DIM, Qt.AlignCenter)
             self.hits.append((x, self.floating.close_card))
@@ -2720,7 +2722,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats):
             return
         self.skin_at = 0.0
         topic = tellme.wants(line)
-        if topic and not people.mentioned(line):
+        if topic:
             self.stop(quiet=True)
             return self.begin(line, lambda task: self.find_topic(task, topic))
         tycoon = devtycoon.wants(line)
@@ -3292,21 +3294,49 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats):
 
     # ---- "tell me about X"
     def find_topic(self, task, topic):
-        """Looks it up on the task's own thread. The model answers instead if there is nothing or no internet."""
-        why = "no article for a card"
+        """Looks it up on the task's own thread: Wikipedia, then the web, then the notes about the user's friends. A friend's own name goes to the notes right away and never online."""
+        name = next((m[0] for m in [re.search(re.escape(topic), task.said, re.I)] if m), topic)    # written like the user wrote it
+        name = name if name != name.lower() else name.title()
+        friends = people.friend(topic)
+        if friends:
+            task.trail.append(("looked", "it's a friend, so only in the notes"))
+            return self.from_notes(task, people.about(friends)) or f"I know {' and '.join(p['real'] or p['account'] for p in friends[:3])}, but I have nothing saved about that."
+        got, unknown = None, False
         try:
-            got = tellme.look(topic)
+            got, why = tellme.look(topic), "no article for a card"
+        except tellme.Unknown:
+            unknown, why = True, "Wikipedia doesn't know it"
         except (OSError, ValueError, KeyError, TypeError) as e:
-            got, why = None, f"Wikipedia didn't answer: {type(e).__name__}: {e}"
+            why = f"Wikipedia didn't answer: {type(e).__name__}: {e}"
         task.check()
-        if not got:
-            task.trail.append(("looked", why))
-            task.no_look = True    # it's about the world, not about the screen
+        if got:
+            task.trail.append(("looked", f"card from Wikipedia: {got['title']}"))
+            task.topic = got
+            task.kept = f"About {got['title']}, from Wikipedia: " + " ".join(got["story"])[:900]
+            return got["story"][0]
+        task.trail.append(("looked", why))
+        results, online = webfind.look(topic, unknown)
+        task.check()
+        said = webfind.answer(task.from_results(webfind.RULES, webfind.question(topic, results)), results) if results else ""
+        task.trail.append(("looked", f"web: {len(results)} results, {'answered from them' if said else 'nothing about it'}" if online or results else "the search didn't answer"))
+        if said:
+            return task.in_english(said)
+        task.check()
+        said = self.from_notes(task, people.about(people.match(topic), topic))
+        if said:
+            return said
+        if unknown:    # the model would only guess who that is
+            return f"I found nothing about {name} on Wikipedia, on the web or in my notes about your friends." if online else f"Wikipedia has no page about {name}, my notes about your friends have nothing, and the web search didn't answer. Try again in a bit."
+        task.no_look = True    # it's about the world, not about the screen
+        raise hands.AskModel
+
+    @staticmethod
+    def from_notes(task, notes):
+        """Lets the model answer from these notes about friends. They stay away from Google and from his tools. "" if there are none."""
+        if notes:
+            task.given, task.no_look = notes, True
             raise hands.AskModel
-        task.trail.append(("looked", f"card from Wikipedia: {got['title']}"))
-        task.topic = got
-        task.kept = f"About {got['title']}, from Wikipedia: " + " ".join(got["story"])[:900]
-        return got["story"][0]
+        return ""
 
     def show_topic(self, got, job):
         """The card, his voice with the pointer, and then the pictures as they come in."""
@@ -3422,7 +3452,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats):
         elif kind == "voiced":
             self.speed(f"voice: {e.get('took', 0)} ms until he starts talking" + (", kept from before" if e.get("kept") else "") +
                        (f" (headset ready after {e['headset']}, first sound came after {e['first']}, {e['cut']} of silence cut)" if "first" in e else ""))
-        elif kind in ("saying", "said"):
+        elif kind in ("saying", "said"):    # part of a card
             self.on_tour(e)
         elif kind == "spoke":
             self.write_check([f"spoke out loud: ok, {e.get('voice')}, on {e.get('where')}"])

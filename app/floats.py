@@ -7,7 +7,7 @@ import re
 import time
 
 from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QPainter, QShortcut
+from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import QWidget
 
 import abilities as A
@@ -124,6 +124,25 @@ def move_ask(line):
     return what, places.ORDER.get(which, which), (side, level)
 
 
+CARD = r"(?:the |this |that |your |my |a |his )?(?:(?P<name>.+?)(?:'s)? )?(?:card|box)"
+COPIES = [re.compile(x) for x in (rf"(?:copy|save) (?:me )?{CARD}(?: (?:as|to|like) (?:a |an |the |my )?(?P<how>pictures?|images?|photos?|text|words|clipboard))?",
+                                  rf"copy (?:all )?(?:the )?(?P<how>text|words|picture|image|facts|info) (?:of|on|from|in|inside) {CARD}", rf"copy {CARD}(?:'s)? (?P<how>text|words|picture|image|facts|info)",
+                                  r"copy (?:it|this|that) as (?:a |an )?(?P<how>picture|image|photo|text|words)", rf"(?:can i |let me |i want to )copy {CARD}")]
+
+
+def copy_ask(line):
+    """("picture" or "text", the name of the card or "") for "copy the card", otherwise None."""
+    t = actions.plain(line)
+    if t.startswith("save") and "clipboard" not in t:    # that could be a file
+        return None
+    for rule in COPIES[1:] + COPIES[:1]:    # the widest one last, or "the text of the" would be a card's name
+        m = rule.fullmatch(t)
+        if m:
+            got = m.groupdict()
+            return "text" if re.match(r"text|words|facts|info", got.get("how") or "") else "picture", got.get("name") or ""
+    return None
+
+
 def ball_ask(line, is_open, in_view):
     """"show" or "hide" if this is about the ball's card, otherwise ""."""
     t = " ".join(A.said(tidy(line)).lower().split())
@@ -146,7 +165,7 @@ class Float(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowTitle("Bebop")
-        self.hud, self.kind, self.box, self.grip = hud, kind, box, None
+        self.hud, self.kind, self.box, self.grip, self.born = hud, kind, box, None, time.monotonic()
         box.floating = self
         box.setParent(self)
         self.resize(*size)
@@ -277,6 +296,11 @@ def said_box(ui):
             p.setFont(ui.font(self.px)); p.setPen(ui.INK)
             p.drawText(r.adjusted(0, 0, 0, -16), self.WRAP, self.words)
             ui.text(p, QRectF(r.x(), r.bottom() - 12, r.width(), 18), f"From {self.at}", 12, ui.DIM)
+            if not self.still:
+                self.hud.copy_buttons(self, p, ui)
+
+        def as_text(self):
+            return f"{self.title}\n{self.words}"
     return Said
 
 
@@ -307,7 +331,7 @@ class Floats:
             self.set_look({"n": "neurons", "a": "all"}.get(look[1][0], "stars"))
             self.answer_now({"stars": "Your files are constellations now.", "neurons": "Your files are neurons now.", "all": "Here are all the files."}[self.look])
             return True
-        said = self.move_floating(line)
+        said = self.copy_by_voice(line) or self.move_floating(line)
         if said:
             self.answer_now(said)
             return True
@@ -333,6 +357,67 @@ class Floats:
             self.ink.clear()
         self.answer_now("Okay.")
         return True
+
+    # ---- to the clipboard
+    def copy_buttons(self, box, p, ui):
+        """Two small buttons at the bottom right of a card. The one he clicked says Copied for a moment."""
+        x = box.width() - 14
+        for how, wide in (("text", 78), ("picture", 96)):
+            x -= wide
+            r = QRectF(x, box.height() - 32, wide - 6, 24)
+            done = getattr(box, "copied", ("", 0.0))
+            box.button(p, r, "Copied" if done[0] == how and time.monotonic() - done[1] < 1.5 else f"Copy {how}", lambda how=how: self.copy_card(box.floating, how), px=12)
+
+    def copy_card(self, f, how):
+        """Puts a card on the clipboard. Twice as sharp as on the screen, so its small letters stay readable in a chat."""
+        box, board = f.box, QGuiApplication.clipboard()
+        if how == "text":
+            board.setText(box.as_text())
+        else:
+            pic = QPixmap(f.size() * 2)
+            pic.setDevicePixelRatio(2)
+            pic.fill(QColor(4, 16, 29))    # no see-through corners: some programs make them black
+            box.still = True
+            try:
+                f.render(pic)
+            finally:
+                box.still = False
+            board.setPixmap(pic)
+        box.copied = how, time.monotonic()
+        box.update()
+        QTimer.singleShot(1600, box, box.update)
+        self.note(f"Copied a card as {'text' if how == 'text' else 'a picture'}")
+
+    def copy_by_voice(self, line):
+        """Copies the card he means, or the newest one. Returns what to say, or "" if it's about something else."""
+        ask = copy_ask(line)
+        if not ask:
+            return ""
+        how, name = ask
+        title = lambda c: (c.box.title if c in self.floats else c.spec["title"]).lower()
+        cards = self.floats + self.ink.cards    # his floating ones, and the charts and drawings
+        if name:
+            kind = box_of(name)
+            cards = [c for c in cards if name == title(c) or len(name) > 3 and name in title(c) or c in self.floats and kind and c.kind == kind]
+            if not cards:
+                return ""
+        if not cards:
+            return "There's no card open that I could copy."
+        last, since = self.float_it
+        c = max(cards, key=lambda c: since if c is last else getattr(c, "born", 0.0))
+        if how == "text":
+            words = (c.box.as_text() if hasattr(c.box, "as_text") else "") if c in self.floats else c.words()
+            if not words:
+                how, only = "picture", True
+            else:
+                only = False
+                if c not in self.floats:
+                    QGuiApplication.clipboard().setText(words)
+                    return "I copied the text. Paste it with Ctrl+V."
+        else:
+            only = False
+        self.copy_card(c, how) if c in self.floats else c.copy()
+        return "I copied the text. Paste it with Ctrl+V." if how == "text" else ("That one has no text I can copy, so I" if only else "I") + " copied it as a picture. Paste it with Ctrl+V."
 
     # ---- to another place or screen
     def screens_here(self):

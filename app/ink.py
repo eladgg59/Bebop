@@ -664,12 +664,19 @@ class Card(QWidget):
         if self.x_box().contains(e.position()):
             return self.owner.drop(self)
         if self.copy_box().contains(e.position()):
-            self.still = True    # without the buttons, and with everything drawn
-            QGuiApplication.clipboard().setPixmap(self.grab())
-            self.still, self.copied = False, time.monotonic()
-            self.clock.start()
-            return
+            return self.copy()
         self.grip = e.globalPosition().toPoint() - self.pos()
+
+    def copy(self):
+        self.still = True    # without the buttons, and with everything drawn
+        QGuiApplication.clipboard().setPixmap(self.grab())
+        self.still, self.copied = False, time.monotonic()
+        self.clock.start()
+
+    def words(self):
+        """What it says, as text. "" for a drawing."""
+        rows = [": ".join(x for x in (i.get("label", ""), self.value(i["value"]) if isinstance(i.get("value"), (int, float)) else i.get("text", "")) if x) for i in self.spec.get("items", ())]
+        return "\n".join([self.spec["title"], *rows]) if rows else ""
 
     def mouseMoveEvent(self, e):
         if self.grip is not None and e.buttons() & Qt.LeftButton:

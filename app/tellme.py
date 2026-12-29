@@ -2,7 +2,7 @@
 
 No model is needed for it: the words are Wikipedia's own, so nothing is made up. It takes four or five small requests and at most four
 small pictures, only when the user asks, and the card is a still picture that is drawn again only when the pointer moves.
-Only the name of the topic goes to Wikipedia. If nothing fits, the model answers like before."""
+Only the name of the topic goes to Wikipedia. If nothing fits, webfind.py looks further."""
 import yours
 import collections
 import difflib
@@ -17,9 +17,16 @@ import urllib.request
 import actions
 
 SITE = "https://en.wikipedia.org"
-AGENT = {"User-Agent": "Bebop desktop assistant/1.0 (personal use)"}
+AGENT = {"User-Agent": "Desktop assistant/1.0 (personal use)"}
 ASKS = re.compile(r"(?:tell me|teach me|explain(?: to me| me)?|talk to me|show me|give me|get me|i want|find me)(?: (?:some|more|a bit|a little|a bit more|everything|something|all))?(?: (?:info(?:rmation)?|facts?|details|stuff|things))?(?: you know)? (?:about|on|regarding) (.+)"
-                  r"|(?:what|how much) do you know about (.+)|(?:info(?:rmation)?|facts?)(?: card)? (?:about|on) (.+)|explain (.+?) (?:visually|with (?:some )?pictures|in pictures|on a card)|(?:who is|who's|who was|who are|who were) (.+)")
+                  r"|(?:what|how much) do you know about (.+)|(?:info(?:rmation)?|facts?)(?: card)? (?:about|on) (.+)|explain (.+?) (?:visually|with (?:some )?pictures|in pictures|on a card)|(?:who is|who's|who was|who are|who were) (.+)|explain(?: to me| me)? (.+)")
+NO_CARD = re.compile(r"\b(?:diagram|chart|graph|drawing|sketch|timeline|simply|simple|short|briefly|like i'?m|error|rules?|code|difference)\b|^(?:more|again|better|further|please|in detail|yourself|everything|all of it)\b")    # a drawing, or something the model does better
+FEW = 20    # so few pages with these words in them mean that Wikipedia doesn't know it at all
+
+
+class Unknown(Exception):
+    """Wikipedia has no page for it, and hardly any that mentions it: likely the name of somebody who isn't famous. The model would only guess then."""
+
 SURE = re.compile(r"\b(?:info(?:rmation)?|facts?|about|regarding|visually|pictures?|card)\b")
 # talk about himself, his friends or his PC is no topic for an encyclopedia
 OWN = re.compile(yours.fill(r"\b(?:me|my|mine|i|i'm|we|us|our|you|your|yours|yourself|he|him|his|she|her|they|them|their|it|its|this|that|these|those|here|there|today|tonight|yesterday|tomorrow|last (?:night|call|time)|calls?|friends?|bebop|$owner"
@@ -38,7 +45,7 @@ def wants(line):
         return ""
     topic = next(g for g in m.groups() if g).strip(" ?.!,")
     topic = re.sub(r"^(?:the topic(?: of)?|the (?:thing|stuff) called) | (?:please|again|for me|real quick|quickly|with pictures|visually|on a card|on (?:the|my) screen)$", "", topic).strip()
-    if not topic or len(topic.split()) > 8 or re.match(r"(?:on|in|at|with|from|for|to|about)\b", topic) or OWN.search(topic) or actions.not_english(topic):
+    if not topic or len(topic.split()) > 8 or re.match(r"(?:on|in|at|with|from|for|to|about)\b", topic) or OWN.search(topic) or NO_CARD.search(topic) or actions.not_english(topic):
         return ""
     topic = re.sub(r"^(?:the|a|an) (?=\w)", "", topic)
     if m[5] and len(topic.split()) < 2:    # "who is" and one name is more likely a friend. "Tell me about Batman" works
@@ -174,7 +181,7 @@ def near(topic, title, extract=""):
 
 
 def article(topic):
-    """The page of Wikipedia about this: {title, extract, fullurl}. None if there is none."""
+    """The page of Wikipedia about this: {title, extract, fullurl}. None if there is none, and Unknown if nothing there is even close."""
     q = dict(action="query", prop="extracts|pageprops|info", inprop="url", exintro=1, explaintext=1, ppprop="disambiguation")
 
     def page(title):
@@ -184,7 +191,8 @@ def article(topic):
     hit = page(name)    # the exact name, or one that leads to it: "RTX 5080" is part of "GeForce RTX 50 series"
     if hit:
         return hit
-    got = ask(action="query", list="search", srsearch=topic, srlimit=4, srprop="", srinfo="suggestion").get("query") or {}
+    got = ask(action="query", list="search", srsearch=topic, srlimit=4, srprop="", srinfo="suggestion|totalhits").get("query") or {}
+    hits = (got.get("searchinfo") or {}).get("totalhits", FEW)
     meant = (got.get("searchinfo") or {}).get("suggestion") or ""    # "quantom physics" finds nothing, but Wikipedia knows what was meant
     if meant and near(topic, meant):
         hit = page(meant[:1].upper() + meant[1:])
@@ -196,6 +204,8 @@ def article(topic):
             hit = page(found["title"])
             if hit and near(topic, hit["title"], hit["extract"]):
                 return hit
+    if hits < FEW:
+        raise Unknown(topic)
     return None
 
 
@@ -295,7 +305,7 @@ def card_box(ui):
                     self.places.append(QRectF(16, y, wide, high))
                     y += high + 4
                 if y <= 760 or self.size <= 12:
-                    return self.W, int(y) + 30
+                    return self.W, int(y) + 38
                 self.size -= 1
 
         def show_picture(self, i, data):
@@ -349,16 +359,23 @@ def card_box(ui):
                 ui.text(p, QRectF(box.x(), box.y(), box.width(), 18), name, 12, c.lighter(125))
                 p.setFont(ui.font(14)); p.setPen(ui.INK); p.drawText(box.adjusted(0, 18, 0, 4), self.WRAP, value)
             for i, (box, words) in enumerate(zip(self.places, got["story"])):
-                here = i == self.now
+                here = i == self.now and not self.still
                 p.setPen(QPen(ui.color(c, 190), 1.2) if here else Qt.NoPen); p.setBrush(ui.color(c, 46 if here else 14))
                 p.drawRoundedRect(box, 7, 7)
-                p.setFont(ui.font(self.size)); p.setPen(ui.INK if here or self.now is None else ui.QColor("#b7d3e2"))
+                p.setFont(ui.font(self.size)); p.setPen(ui.INK if here or self.now is None or self.still else ui.QColor("#b7d3e2"))
                 p.drawText(box.adjusted(22, 6, -8, 0), self.WRAP, words)
-            if self.now is not None:
+            if self.now is not None and not self.still:
                 y = self.glide
                 p.setPen(Qt.NoPen); p.setBrush(c.lighter(130))
                 p.drawPolygon(QPolygonF([QPointF(20, y - 7), QPointF(32, y), QPointF(20, y + 7)]))
-            foot = QRectF(16, self.height() - 26, self.width() - 32, 20)
-            ui.text(p, foot, "From Wikipedia, CC BY-SA. Click here to read all of it.", 12, ui.DIM)
-            self.hits.append((foot, lambda: webbrowser.open(got["url"])))
+            foot = QRectF(16, self.height() - 26, self.width() - 32 - (0 if self.still else 190), 20)
+            ui.text(p, foot, "From Wikipedia, CC BY-SA." + ("" if self.still else " Click here to read all of it."), 12, ui.DIM)
+            if not self.still:
+                self.hits.append((foot, lambda: webbrowser.open(got["url"])))
+                self.hud.copy_buttons(self, p, ui)
+
+        def as_text(self):
+            """The whole card as words, for the clipboard."""
+            got = self.got
+            return "\n".join([got["title"] + (f": {got['short']}" if got["short"] else ""), "", *[f"{n}: {v}" for n, v in got["facts"]], *([""] if got["facts"] else []), *got["story"], "", f"From Wikipedia: {got['url']}"])
     return Topic

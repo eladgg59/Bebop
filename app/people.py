@@ -84,6 +84,26 @@ def mentioned(text):
     return [p for p in everyone() if any(len(n) >= 3 and re.search(r"(?<!\w)" + re.escape(n.casefold()) + r"(?:'s|s)?(?!\w)", low) for n in names(p))]
 
 
+def friend(topic):
+    """The people this is about, if it's exactly their name: "dana", "dana and tom", "dana's exam". "Dana International" isn't."""
+    out = []
+    for name in re.split(r"\s+and\s+|\s*&\s*", re.split(r"['’]s\b", topic)[0]):
+        fits = [p for p in everyone() if len(squash(name)) >= 2 and squash(name) in map(squash, names(p))]
+        if not fits:
+            return []
+        out += [p for p in fits if p not in out]
+    return out
+
+
+def about(who, topic=""):
+    """What the notes have about these people, and what they say about a topic in the same words. "" if there is nothing."""
+    lines = [f"- {shown(p)}: " + "; ".join(p["facts"][-FACTS:]) for p in who[:5] if p["facts"]]
+    says = lambda text, name: len(squash(name)) >= 3 and re.search(r"(?<!\w)" + re.escape(name.casefold()) + r"(?!\w)", text.casefold())
+    wanted = [topic] if topic else [n for p in who for n in names(p)]
+    lines += [f"- {shown(p)}: {f}" for p in everyone() if p not in who for f in p["facts"] if topic and says(f, topic)][:5]
+    return "\n".join(lines + ["- " + c for c in calls() if any(says(c, n) for n in wanted)])
+
+
 def calls():
     out = []
     for c in read("call_memory.json").get("calls") or []:
