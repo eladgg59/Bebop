@@ -36,7 +36,7 @@ POINTS = re.compile(r"^(?:circle|underline|highlight|mark)(?! back\b) .+|^(?:dra
 WHERE = re.compile(r"^(?:where(?:'s| is| are)|show me) (?:the |my )?(.+? (?:button|icon|tab|setting|settings|option|menu|link|box|switch))$")
 STEPS = re.compile(r"^(?:walk|guide|take|lead) me through\b|^guide me\b|^show me how\b|^teach me how\b|\bstep by step\b")
 CARD = re.compile(r"^(?:draw|sketch|doodle|plot|chart|graph|diagram)\b(?! the line)|^(?:make|show|give|create|build|do|explain|compare|put)\b.*\b(?:chart|graph|diagram|timeline|flow ?chart|pie|drawing|sketch)\b"
-                  r"|\b(?:as|in|with|on) a (?:\w+ )?(?:chart|graph|diagram|timeline|flow ?chart|drawing|sketch|card)\b")
+                  r"|\b(?:as|in|with|on) a (?:\w+ )?(?:chart|graph|diagram|timeline|flow ?chart|drawing|sketch|card)\b|\bon (?:a|the|that) card\b|^(?:make|create|give|show|draw)(?: me)? (?:a |another )card\b")
 HERE = re.compile(r"\b(?:this|that|these|those|here|screen|page|window)\b")
 AGAIN = re.compile(r"\b(?:it|that|this|the (?:last |same )?(?:chart|graph|diagram|timeline|card|drawing|sketch|bars?|picture|list|flow ?chart))\b")
 CLEAR = re.compile(r"(?:clear|erase|remove|delete|hide|close|wipe|get rid of|clean)(?: up)? (?:(?:all|all of|all the|the|your|that|this|those|these|my) ?)*"
@@ -917,6 +917,7 @@ class Ink:
 
     def __init__(self):
         self.marks, self.cards, self.figures = Marks(), [], []
+        self.waits = None    # the card that says that he's drawing
         self.recent, self.touched = None, 0.0    # what "it" means, and until something else was asked
 
     def last(self):
@@ -1046,7 +1047,20 @@ class Ink:
         self.marks.put((s.x(), s.y(), s.width(), s.height()), [{"shape": mark, "box": (f.to.x(), f.to.y(), f.to.x() + f.width(), f.to.y() + f.height()), "label": ""}])
         return f"There, around the {f.shape} I drew." if mark == "circle" else f"There, the {f.shape} I drew."
 
+    def wait_card(self):
+        """Something to see at once, while the model still works out the card."""
+        if not self.waits:
+            self.waits = Card({"kind": "list", "title": "Your card", "items": [{"label": "Drawing it, one moment …", "text": ""}]}, self)
+            self.waits.move(self.place(self.waits))
+            self.waits.start()
+
+    def done_waiting(self):
+        c, self.waits = self.waits, None
+        if c:
+            self.drop(c)
+
     def card(self, spec, replace=False):
+        self.done_waiting()
         old = self.cards[-1] if replace and self.cards else next((c for c in self.cards if c.spec["title"].lower() == spec["title"].lower()), None)
         spot = old.pos() if old else None
         if old:

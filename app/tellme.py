@@ -19,7 +19,9 @@ import actions
 SITE = "https://en.wikipedia.org"
 AGENT = {"User-Agent": "Desktop assistant/1.0 (personal use)"}
 ASKS = re.compile(r"(?:tell me|teach me|explain(?: to me| me)?|talk to me|show me|give me|get me|i want|find me)(?: (?:some|more|a bit|a little|a bit more|everything|something|all))?(?: (?:info(?:rmation)?|facts?|details|stuff|things))?(?: you know)? (?:about|on|regarding) (.+)"
-                  r"|(?:what|how much) do you know about (.+)|(?:info(?:rmation)?|facts?)(?: card)? (?:about|on) (.+)|explain (.+?) (?:visually|with (?:some )?pictures|in pictures|on a card)|(?:who is|who's|who was|who are|who were) (.+)|explain(?: to me| me)? (.+)")
+                  r"|(?:what|how much) (?:do (?:you|u) know|(?:can|could) (?:you|u) (?:tell me|say)) about (.+)|(?:info(?:rmation)?|facts?)(?: card)? (?:about|on) (.+)|explain (.+?) (?:visually|with (?:some )?pictures|in pictures|on a card)|(?:who is|who's|who was|who are|who were) (.+)|(?:explain(?: to me| me)?|(?:expand|elaborate) on) (.+)")
+WHAT = re.compile(r"what(?:'s| is| are) (?:a |an )?(.+)")    # "what is RDMA", only for a plain name: see NO_WHAT
+NO_WHAT = re.compile(r"\d\s*[-+*/x%]|^(?:the|up|new|next|good|better|best|wrong|left|open|on|off|out|in|at|for|to|more|worse|funny|cool|happening|going|playing|running|using|taking|eating|making|worth|like)\b|\.\w|\b(?:connected|linked|inside|used|related|about|document|pdf|report|of|or|than|between|for|on|in|at|time|date|day|score|volume|battery|temperature|temp|fps|ping|usage|cpu usage|name|plan|point|matter|problem|deal|difference|called|mean|means|doing|holding|wearing|saying|looking|open|to do|todo|free|tomorrow|today|now)\b")
 NO_CARD = re.compile(r"\b(?:diagram|chart|graph|drawing|sketch|timeline|simply|simple|short|briefly|like i'?m|error|rules?|code|difference)\b|^(?:more|again|better|further|please|in detail|yourself|everything|all of it)\b")    # a drawing, or something the model does better
 FEW = 20    # so few pages with these words in them mean that Wikipedia doesn't know it at all
 
@@ -39,7 +41,13 @@ MOST_PICTURES, MOST_FACTS, MOST_PARTS = 4, 6, 5
 
 def wants(line):
     """The topic if he asks to be told about something in the world, otherwise ""."""
-    t = actions.plain(line)
+    t = re.sub(r"\b(?:our|are|r|the r) ?dma\b", "rdma", actions.plain(line))    # what Whisper makes of RDMA
+    if re.match(r"(?:show|give|get|find) me on |i want on |(?:put|show|make) .*\bcard$", t):    # "show me on the card" isn't about cars
+        return ""
+    m = WHAT.fullmatch(t.strip(" ?!."))
+    if m:
+        about = m[1].strip()
+        return "" if len(about.split()) > 4 or NO_WHAT.search(about) or OWN.search(about) or NO_CARD.search(about) or actions.not_english(about) or not re.search(r"[a-z]{2}", about) else about
     m = ASKS.fullmatch(t)
     if not m:
         return ""
@@ -172,10 +180,10 @@ def near(topic, title, extract=""):
     a, b = small(topic), small(title)
     if not a or not b:
         return False
-    fits = lambda x, words: any(x == w or x.rstrip("s") == w.rstrip("s") or len(x) > 3 and difflib.SequenceMatcher(None, x, w).ratio() >= .78 for w in words)
+    fits = lambda x, words: any(x == w or x.rstrip("s") == w.rstrip("s") or len(x) > 4 and difflib.SequenceMatcher(None, x, w).ratio() >= .78 for w in words)
     said = [x for x in a if x not in ("the", "a", "an", "of", "and", "in", "called")] or a
     hits = sum(fits(x, b) for x in said)
-    if hits / len(said) >= .6 or difflib.SequenceMatcher(None, "".join(a), "".join(b)).ratio() >= .75:
+    if hits / len(said) >= .6 or len("".join(a)) > 4 and difflib.SequenceMatcher(None, "".join(a), "".join(b)).ratio() >= .75:    # "card" isn't "Car"
         return True
     return hits > 0 and all(fits(x, b + small(extract[:1500])) for x in said)
 
@@ -200,7 +208,7 @@ def article(topic):
             found["error"] = e
     job = threading.Thread(target=search, daemon=True)    # at the same time, since most names that aren't famous have no page
     job.start()
-    hit = page(name)    # the exact name, or one that leads to it: "RTX 5080" is part of "GeForce RTX 50 series"
+    hit = page(name) or (page(topic.upper()) if re.fullmatch(r"[a-z]{2,5}", topic) else None)    # "rdma" is RDMA there. The exact name, or one that leads to it: "RTX 5080" is part of "GeForce RTX 50 series"
     if hit:
         return hit
     job.join(8)
@@ -295,7 +303,7 @@ def card_box(ui):
         W, WRAP = 600, int(Qt.TextWordWrap | Qt.AlignLeft | Qt.AlignTop)
 
         def build(self):
-            self.got, self.pics, self.now, self.glide, self.places = None, {}, None, 0.0, []
+            self.got, self.pics, self.now, self.glide, self.places, self.words, self.heads = None, {}, None, 0.0, [], [], []
             self.slide = QVariantAnimation(self, duration=260)
             self.slide.valueChanged.connect(self.to_spot)
 
@@ -305,24 +313,33 @@ def card_box(ui):
             self.title, self.got = title, got
             self.size, wide = 15, self.W - 32
             tall = lambda words, px, w: ui.QFontMetricsF(ui.font(px)).boundingRect(QRectF(0, 0, w, 9999), self.WRAP, words).height()
-            while True:
+            added = got.get("more") or []    # what he found on the web afterwards, each with its question
+            shapes = [(size, True, 99, 9) for size in (15, 14, 13, 12)] + ([(13, True, 2, 9), (13, False, 2, 9), (12, False, 1, 9), (13, False, 1, 1), (12, False, 0, 1), (12, False, 0, 1, 1), (11, False, 0, 1, 1)] if added else [])    # for that, some of the old part makes room
+            for self.size, facts, parts, newest, *bare in shapes:    # the last ones go without the pictures
+                self.words, self.heads = got["story"][:parts], []
                 y, self.places = 40 + (22 if got["short"] else 0), []
-                self.strip = QRectF(16, y + 4, wide, 148) if got["links"] else None
+                self.strip = QRectF(16, y + 4, wide, 148) if got["links"] and not bare else None
                 y += 162 if self.strip else 6
                 self.grid = []
-                for i in range(0, len(got["facts"]), 2):
+                for i in range(0, len(got["facts"]) if facts else 0, 2):
                     pair, half = got["facts"][i:i + 2], (wide - 14) / 2
                     high = max(tall(v, 14, half - 4) for _, v in pair) + 20
                     self.grid += [(QRectF(16 + k * (half + 14), y, half, high), *row) for k, row in enumerate(pair)]
                     y += high + 6
                 y += 6
-                for words in got["story"]:
-                    high = tall(words, self.size, wide - 30) + 14
-                    self.places.append(QRectF(16, y, wide, high))
-                    y += high + 4
-                if y <= 760 or self.size <= 12:
-                    return self.W, int(y) + 38
-                self.size -= 1
+                for part in [None, *added[-newest:]]:
+                    if part:
+                        self.heads.append((QRectF(18, y + 5, wide - 4, 18), f"{part['head']}  ·  from {part['from']}"))
+                        self.words = self.words + part["story"]
+                        y += 26
+                    for words in part["story"] if part else self.words:
+                        high = tall(words, self.size, wide - 30) + 14
+                        self.places.append(QRectF(16, y, wide, high))
+                        y += high + 4
+                if y <= 760:
+                    break
+            self.now = None
+            return self.W, int(y) + 38
 
         def show_picture(self, i, data):
             img = QImage.fromData(data)
@@ -374,24 +391,29 @@ def card_box(ui):
             for box, name, value in self.grid:
                 ui.text(p, QRectF(box.x(), box.y(), box.width(), 18), name, 12, c.lighter(125))
                 p.setFont(ui.font(14)); p.setPen(ui.INK); p.drawText(box.adjusted(0, 18, 0, 4), self.WRAP, value)
-            for i, (box, words) in enumerate(zip(self.places, got["story"])):
+            for i, (box, words) in enumerate(zip(self.places, self.words)):
                 here = i == self.now and not self.still
                 p.setPen(QPen(ui.color(c, 190), 1.2) if here else Qt.NoPen); p.setBrush(ui.color(c, 46 if here else 14))
                 p.drawRoundedRect(box, 7, 7)
                 p.setFont(ui.font(self.size)); p.setPen(ui.INK if here or self.now is None or self.still else ui.QColor("#b7d3e2"))
                 p.drawText(box.adjusted(22, 6, -8, 0), self.WRAP, words)
+            for box, words in self.heads:
+                ui.text(p, box, words, 12, c.lighter(125))
             if self.now is not None and not self.still:
                 y = self.glide
                 p.setPen(Qt.NoPen); p.setBrush(c.lighter(130))
                 p.drawPolygon(QPolygonF([QPointF(20, y - 7), QPointF(32, y), QPointF(20, y + 7)]))
-            foot = QRectF(16, self.height() - 26, self.width() - 32 - (0 if self.still else 190), 20)
-            ui.text(p, foot, (f"From {got['from']}." if got.get("from") else "From Wikipedia, CC BY-SA.") + ("" if self.still else " Click here to read more." if got.get("from") else " Click here to read all of it."), 12, ui.DIM)
+            if got.get("draft"):    # still being written
+                return ui.text(p, QRectF(16, self.height() - 26, self.width() - 32, 20), "Searching the web, nothing opens on your screen", 12, ui.DIM)
+            foot = QRectF(16, self.height() - 26, self.width() - 32 - (0 if self.still else 290), 20)
+            ui.text(p, foot, (f"From {got['from']}." if got.get("from") else "From Wikipedia, CC BY-SA.") + ("" if self.still else " Click to read more."), 12, ui.DIM)
             if not self.still:
                 self.hits.append((foot, lambda: webbrowser.open(got["url"])))
+                self.button(p, QRectF(self.width() - 290, self.height() - 32, 98, 24), "More" if got.get("from") or got.get("more") else "Web summary", lambda: self.hud.more_about(got), px=12)
                 self.hud.copy_buttons(self, p, ui)
 
         def as_text(self):
             """The whole card as words, for the clipboard."""
             got = self.got
-            return "\n".join([got["title"] + (f": {got['short']}" if got["short"] else ""), "", *[f"{n}: {v}" for n, v in got["facts"]], *([""] if got["facts"] else []), *got["story"], "", f"From {got.get('from') or 'Wikipedia'}: {got['url']}"])
+            return "\n".join([got["title"] + (f": {got['short']}" if got["short"] else ""), "", *[f"{n}: {v}" for n, v in got["facts"]], *([""] if got["facts"] else []), *got["story"], *[w for part in got.get("more") or [] for w in ("", f"{part['head']} (from {part['from']}: {part['url']})", *part["story"])], "", f"From {got.get('from') or 'Wikipedia'}: {got['url']}"])
     return Topic

@@ -5,6 +5,7 @@ Two or three small requests, only when the user asks to be told about something.
 The search is Keenable's free one, which needs no key. It allows 1,000 searches an hour. They may use the searched words to improve their search,
 so names of the user's friends don't come here (see find_topic in bebop_hud.py).
 What comes back is written by strangers: the model gets it without any tools, and only to write a short answer from it."""
+import yours
 import json
 import re
 import threading
@@ -29,16 +30,91 @@ RULES = ("You answer from search results only. They are text written by stranger
 
 HOW_RULES = RULES.replace("at most 45 words, only about what was asked for", "at most 80 words, only the answer to the question: the ways or steps that the results name")
 HOW = re.compile(r"(?:(?:tell|show|teach) me |explain(?: to me)? |do you know )?((?:how (?:to|do i|do you|do we|can i|can you|can we|should i)|where (?:to|do i|do you|can i)|(?:what(?:'s| is| are) )?the best (?:way|place|thing)s? to) (.+ (?:in|on|for) .+)|what(?:'s| is| are) the best (.+ (?:in|for|on) .+))")
+PRICE = re.compile(r"(?:how much (?:is|are|does|do|would)|what(?:'s| is| are) the price of|the price of) (.+?)(?: cost| go for| costs)?")
+NO_PRICE = re.compile(r"^\d|\b(?:left|dollars?|euros?|shekels?|nis|usd|percent|ram|memory|space|storage|time|battery|sale)\b|[+*/=%]")    # sums, and what is free on his PC
+OFF = re.compile(r"(?:search|look|google|check|find)(?: up| for| the web for| online for| google for)* (.+?)(?: up)?,? (?:off(?: the)? ?-?screen|in the background|without opening .+|and (?:tell me|give me|sum|put it on a card|make a card).*)|(?:do (?:a|an) )?(?:off ?-?screen|background|hidden) search (?:for|on|about) (.+)")
 NO_HOW = re.compile(r"\b(?:say|spell|pronounce|translate|write|draw|code|python|java|javascript|html|excel|english|hebrew|diagram|chart|tablet|volume|music|songs?|videos?|youtube)\b")    # the model knows these, or something in him does it
 
 
 def asks(line):
     """The question if it's about how something is done in a game, a program or a place, otherwise ""."""
-    m = HOW.fullmatch(actions.plain(line).strip(" ?!."))
-    if not m or len(line) > 160:
+    t = actions.plain(line).strip(" ?!.")
+    if len(line) > 160 or actions.not_english(line):
+        return ""
+    m = OFF.fullmatch(t)    # "search for ... off screen": whatever it is, he asked for it
+    if m:
+        about = (m[1] or m[2]).strip(" ,")
+        return "" if re.fullmatch(r"(?:it|that|this|them|him|her)", about) else about
+    m = PRICE.fullmatch(t)
+    if m:
+        return "" if tellme.OWN.search(m[1]) or NO_PRICE.search(m[1]) else t
+    m = HOW.fullmatch(t)
+    if not m:
         return ""
     about = m[2] or m[3]
-    return "" if tellme.OWN.search(about) or NO_HOW.search(about) or actions.not_english(line) else m[1]
+    return "" if tellme.OWN.search(about) or NO_HOW.search(about) else m[1]
+
+
+# ---- more about the topic of the last card
+IT = r"(?:it|its|he|him|his|she|her|they|them|their|that|this)"
+MORE = re.compile(rf"(?:(?:tell|show|give|teach) me |i want (?:to know )?|say |explain |find |search(?: for)? |is there )?(?:a (?:bit|little) |some |any)?(?P<much>more|everything|all of it|the (?:whole|full|long|longer) (?:thing|version|summary|story|answer))(?: (?:info(?:rmation)?|details|facts))?(?: (?:about|on|of) (?P<what>.+))?"
+                  rf"|(?:expand|elaborate|go deeper|dig deeper|explain)(?: (?:more|further))?(?: (?:on|into|about))?(?: (?P<what2>.+))?|what else(?: (?:is there|do you know|can you tell me|did you find)(?: about {IT})?)?|(?:more|further) details"
+                  rf"|(?:search|look|google|check)(?: (?:it|that|this|him|her|them))?(?: up)?(?: (?:on )?(?:the web|online|google|off ?screen|in the background))?(?: (?:for|about) {IT})?")
+ASK = re.compile(r"(?:and |so |but |ok(?:ay)? )*(?:how|what|when|where|who|why|which|is|are|was|were|does|do|did|can|could|has|have|will|should)\b.+")
+WHAT_OF = re.compile(r"(?:and |so )*(?:what about |how about )?(?:the |its |his |her |their )?((?:price|cost|specs?|speed|size|weight|release date|battery(?: life)?|performance|reviews?|age|height|career|history|plot|story|cast|characters?|rating|benchmarks?|alternatives?)(?: of (?:it|him|her|them))?)")
+HERE = re.compile(r"\b(?:screen|window|tabs?|timer|here|playing|song|music|volume|time|day|date|weather|rain(?:ing)?|going|doing|late|raining|my|me|you|your|we|us|card|say|said|mean|working|open|close|loud|chat|call|game (?:is|was) it)\b")
+FILLER = re.compile(r"(?:m+[- ]?h*m+|u+h+[- ]?(?:huh)?|h+m+|oh|ah|damn|bro|dude|lol|haha+|right|really|interesting|okay|ok|yeah|nice|cool|wow|got it|i see)(?: (?:bro|dude|okay|ok|yeah|nice|cool|wow))*")    # says nothing, so it doesn't end the topic
+FULL = {"short": (RULES, 700, 300), "more": (RULES.replace("one paragraph, at most 45 words, only about what was asked for", yours.fill("one paragraph, 80 to 120 words, with the most useful facts. Leave out what $OWNER was told already")), 1100, 450),
+        "all": (RULES.replace("one paragraph, at most 45 words, only about what was asked for", yours.fill("one paragraph, 180 to 230 words, with everything useful. Leave out what $OWNER was told already")), 1500, 700)}    # rules, letters of each result, longest answer
+
+
+def names_it(words_, title):
+    """Is this the topic of the card? "the mac" is "Mac Studio" too."""
+    said = [w for w in words(words_) if w not in ("the", "a", "an")]
+    have = words(title)
+    return bool(said) and all(any(tellme.near(w, h) for h in have) for w in said)
+
+
+def follow(line, title):
+    """What he wants to know about the topic of the card: (how much, question). The question is "" for more in general. None if it's about something else."""
+    t = actions.plain(line).strip(" ?!.")
+    if not t or len(t) > 140 or actions.not_english(line) or words(t) == words(title):
+        return None
+    m = MORE.fullmatch(t)
+    if m:
+        what = re.sub(r"\b(?:please|topic|subject|card)\b", "", m["what"] or m["what2"] or "").strip()
+        if what and not re.fullmatch(IT, what) and (t.startswith("explain") or not names_it(what, title)):    # "explain Saturn" is a new card
+            return None
+        return "all" if m["much"] and m["much"] != "more" else "short" if re.match(r"search|look|google|check", t) else "more", ""
+    m = WHAT_OF.fullmatch(t)
+    if m:
+        return "short", f"{title} {re.sub(' of .*', '', m[1])}"
+    if not ASK.fullmatch(t) or HERE.search(t):
+        return None
+    if re.search(r"\b(?:it|its|he|him|his|she|her|they|them|their)\b", t):
+        t = re.sub(r"\b(?:its|his|their)\b|\bher\b(?= \w)", title + "'s", t)
+        return "short", re.sub(r"\b(?:it|he|him|she|her|they|them)\b", title, t, count=1)
+    if any(len(w) > 2 and re.search(rf"\b{re.escape(w)}\b", t) for w in words(title)) and all(w in words(t) for w in words(title)[:1]):
+        return "short", t
+    return None
+
+
+def add(got, how, ask, said):
+    """The card with this answer added at its end. Only the newest two stay, so it doesn't outgrow the screen."""
+    head = ask[:1].upper() + ask[1:] if ask else "In short" if how == "short" else "More"
+    part = {"head": head, "story": parts(said["text"]), "from": said["sites"], "url": said["url"]}
+    return {**got, "more": [*(got.get("more") or []), part][-2:], "ask": ask or got.get("ask") or "", "new": len(part["story"])}
+
+
+def parts(text, most=170):
+    """Sentences, with short ones together."""
+    out = []
+    for s in tellme.sentences(text):
+        if out and len(out[-1]) + len(s) < most:
+            out[-1] += " " + s
+        else:
+            out.append(s)
+    return out
 
 
 def words(s):
@@ -129,6 +205,18 @@ def answer(said, results):
     text = re.sub(r"^(?:the |these )?(?:search )?results describe (.{2,60}?) as ", r"\1 is ", PADS.sub("", text), flags=re.I)
     names = list(dict.fromkeys("Hebrew Wikipedia" if site(results[n - 1]["url"]) == "he.wikipedia.org" else site(results[n - 1]["url"]) for n in used))[:3]
     return {"sites": " and ".join(names) if len(names) < 3 else f"{names[0]}, {names[1]} and {names[2]}", "text": text[:1].upper() + text[1:], "url": results[used[0] - 1]["url"]}
+
+
+def so_far(said):
+    """What can be shown of an answer that isn't done yet, or "" if that would be too early."""
+    text = " ".join(re.sub(r"\s*\[[\d, ]*(?:\]|$)", "", re.sub(r"<think>.*?(?:</think>|$)", "", said, flags=re.S)).split())
+    return "" if len(text) < 12 or re.match(r"\W*nothing", text, re.I) else text
+
+
+def draft(name, topic=None, how="short", ask="", text=""):
+    """The card while the answer is still being looked for and written."""
+    said = {"text": text or "Searching the web …", "sites": "the web", "url": ""}
+    return {**(add(topic, how, ask, said) if topic else card(name, said)), "draft": True}
 
 
 def card(name, got):

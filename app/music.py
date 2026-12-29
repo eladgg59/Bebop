@@ -16,10 +16,24 @@ def clean(name):
 def playlists(things):
     """[(name, thing)] of the user's own playlists, each once."""
     out = {}
-    for t in things:
-        if t["link"] and PLAYLIST.search(t["url"]) and clean(t["name"]):
-            out.setdefault(t["url"].split("?")[0], (clean(t["name"]), t))
+    for i, t in enumerate(things):
+        if t["link"] and PLAYLIST.search(t["url"]):
+            name = clean(t["name"]) or next((clean(o["name"]) for o in things[i + 1:i + 4] if not o["link"] and not o.get("button") and clean(o["name"])), "")    # a cover without a name has it written below
+            if name:
+                out.setdefault(t["url"].split("?")[0], (name, t))
     return list(out.values())
+
+
+def address(text):
+    """The address of a playlist in this text, or ""."""
+    m = re.search(r"https?://music\.apple\.com/(?:[a-z]{2}/)?(?:library/)?playlist/[^\s\"'<>?#]+", text, re.I)
+    return m[0] if m else ""
+
+
+def main_play(things):
+    """The big Play button of an opened page, whatever its title is: wider than high. The ones in the player and in front of songs are small and square."""
+    wide = [b for b in things if b.get("button") and PLAY.search(clean(b["name"])) and b["box"][2] - b["box"][0] > 1.5 * (b["box"][3] - b["box"][1]) > 0]
+    return max(wide, key=lambda b: b["box"][2] - b["box"][0], default=None)
 
 
 def pick(want, lists):

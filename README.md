@@ -74,6 +74,7 @@ Say "Hey Bebop" and then what you want. The first time, he downloads a speech mo
 - "Put Discord on the left half"
 - "Tell me about Batman" (a card with facts and pictures from Wikipedia or the web)
 - "How to tame a wolf in Minecraft" (an answer from the web, with a card)
+- "How fast is it?" or "tell me more" after a card (he adds a short summary with its source)
 - "Overdrive" (a different look, say it again to end it)
 - "Switch the model to Gemini"
 - "Stop"
@@ -100,7 +101,8 @@ He plays Bloons TD 6, Game Dev Tycoon, Plague Inc, and chess against the bots on
 | What he says out loud | Microsoft's online voice |
 | The text of a file you ask about | Cloudflare, if you added the Gemma key. Claude, only after you say yes. Otherwise it stays on your PC |
 | Searches, songs, weather and news | The site that answers, such as YouTube, Apple, Open-Meteo, Google News or Wikipedia |
-| The topic of "tell me about X" when Wikipedia has no page for it, and questions like "how to do X in Y" | Wikidata, and Keenable, a free web search. Keenable may use searched words for training, so don't ask about private people |
+| The topic of "tell me about X" when Wikipedia has no page for it | Wikidata, and Keenable |
+| Questions like "how to do X in Y", "what is X", prices, "search it off screen", and more questions about a card. Not the ones about your files | Keenable, a free web search. Keenable may use searched words for training, so don't ask about private people |
 | A look for a new version, at every start | GitHub. Nothing about you is sent. Turn it off with `updates = off` |
 | Your microphone, webcam and clipboard | Nowhere. They stay on your PC |
 

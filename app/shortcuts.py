@@ -7,6 +7,7 @@ import json
 import os
 import re
 import threading
+import urllib.parse
 import webbrowser
 from pathlib import Path
 
@@ -21,7 +22,7 @@ import pc as pclib
 import pccare
 
 FILE = Path(__file__).parent / "shortcuts.json"
-KINDS = ("open", "close", "site", "say")
+KINDS = ("open", "path", "close", "site", "say")
 MOST, STEPS = 60, 20
 # the buttons that were always there. He can change these too
 FIRST = [("Apple Music", "open apple music"), ("Discord", "open discord"), ("Steam", "open steam"), ("YouTube", "open youtube"),
@@ -39,8 +40,9 @@ def good(s):
         return None
     steps = [{"do": x["do"], "what": str(x["what"]).strip(), **({"all": True} if x.get("all") is True and x["do"] == "close" else {})}
              for x in s["steps"] if isinstance(x, dict) and x.get("do") in KINDS and str(x.get("what") or "").strip()]
-    color = s.get("color")
-    return {"name": str(s["name"]).strip(), "color": color if isinstance(color, int) and 0 <= color < 6 else None, "steps": steps[:STEPS]} if steps else None
+    color, at = s.get("color"), s.get("at")
+    own = isinstance(at, list) and len(at) == 2 and all(type(n) is int and 0 <= n < 200 for n in at)    # the place he dragged it to: column, row
+    return {"name": str(s["name"]).strip(), "color": color if isinstance(color, int) and 0 <= color < 6 else None, "steps": steps[:STEPS], **({"at": at} if own else {})} if steps else None
 
 
 def load():
@@ -63,13 +65,58 @@ def save(rows):
     os.replace(tmp, FILE)
 
 
+def arrange(rows, cols):
+    """{(column, row): shortcut}. Each one he dragged is in its own place, the others fill the first free places in their order."""
+    cells = {}
+    for s in rows:
+        at = tuple(s.get("at") or ())
+        if at and at[0] < cols and at not in cells:
+            cells[at] = s
+    n, placed = 0, {id(s) for s in cells.values()}
+    for s in rows:
+        if id(s) not in placed:
+            while (n % cols, n // cols) in cells:
+                n += 1
+            cells[n % cols, n // cols] = s
+    return cells
+
+
 def bare(url):
     return re.sub(r"^https?://(?:www\.)?|/+$", "", url.lower())
 
 
 def told(step):
     """A step in words."""
-    return {"open": "open ", "close": "close ", "site": "open ", "say": ""}[step["do"]] + (Path(step["what"]).stem if step["do"] == "open" and is_file(step["what"]) else step["what"])
+    what = step["what"]
+    if step["do"] == "site":
+        what = site_name(what)
+    elif step["do"] == "path" or step["do"] == "open" and is_file(what):
+        what = file_name(what)
+    return {"close": "close ", "say": ""}.get(step["do"], "open ") + what
+
+
+def site_name(what):
+    """A website in a few words. Nobody wants to hear a whole address."""
+    url = address(what)
+    name = actions.site_of(what) or next((n for n in (*actions.SITES, "apple music") if url and urllib.parse.urlsplit(url).netloc.lower().removeprefix("www.") == bare(actions.site_url(n))), "")
+    return actions.nice(name) if name else urllib.parse.urlsplit(url).netloc.removeprefix("www.") or what
+
+
+def place(what):
+    """A path the way Windows needs it. "Copy as path" puts quotes around it, and a browser writes file:///."""
+    what = what.strip().strip("\"'“”„‘’\u202a\u202c").strip()    # Windows' own file window hides a mark in front of a path that is copied there
+    if re.match(r"file:///?", what, re.I):
+        what = urllib.parse.unquote(re.sub(r"^file:/+(?=[A-Za-z]:)|^file:(?=//[^/])|^file://(?=/)", "", what, flags=re.I))
+    what = os.path.expanduser(os.path.expandvars(what))
+    if re.fullmatch(r"[A-Za-z]:", what):
+        what += "\\"
+    return what.replace("/", "\\") if re.match(r"[A-Za-z]:|\\\\|//", what) else what
+
+
+def file_name(what):
+    """What to call a file or folder: "D:\\Films" is Films, "D:\\" stays."""
+    parts = [x for x in re.split(r"[\\/]+", place(what)) if x]
+    return parts[-1] if len(parts) > 1 else place(what)
 
 
 def describe(s):
@@ -115,6 +162,9 @@ def find(rows, name):
 
 def step_of(text):
     """"closes chrome" as a step: what a program or a website is goes there, anything else is said to Bebop."""
+    m = re.fullmatch(r"(?:it )?opens? (?:the |my )?(?:folder |file )?(.+)", text.strip(" ,"), re.I)
+    if m and is_file(place(m[1])):
+        return {"do": "path", "what": place(m[1])}
     text = re.sub(r"^(?:it )?(open|close|play|start|launch|quit|visit|set|turn|mute|put|show|take|lock|go)(?:e?s) ", r"\1 ", text.strip(" .,"), flags=re.I)
     m = re.fullmatch(r"(open|launch|start|visit|go to|close|quit|exit) (?:the |my |up )?(.+)", text, re.I)
     if not m:
@@ -235,6 +285,8 @@ def open_one(task, s):
         url = address(what)
         if not url:
             return f"{what} isn't a web address."
+        if urllib.parse.urlsplit(url).netloc.lower() == "music.apple.com" and url.count("/") > 3:    # in the tab that has his music, and not a second one
+            return "" if task.music_tab(url) else "Apple Music didn't open."
         name = actions.site_of(what) or next((n for n in (*actions.SITES, "apple music") if bare(url) == bare(actions.site_url(n))), "")
         if name:    # goes to the tab that already has it
             said = task.open_tab(name)
@@ -244,12 +296,14 @@ def open_one(task, s):
         ok = webbrowser.open(url)
         task.pause(.5)
         return "" if ok else f"The browser didn't open {what}."
-    if is_file(what):
+    if s["do"] == "path" or is_file(place(what)):
+        what, name = place(what), file_name(what)
         if not os.path.exists(what):
-            return f"{Path(what).name} isn't there any more."
+            return f"{name} isn't there any more. I looked for {what}."
         if not actions.WIN:
-            return f"I can't open {Path(what).name} here."
-        task.ui.step(f"Opening {Path(what).stem}")
+            return f"I can't open {name} here."
+        task.ui.step(f"Opening {name}")
+        actions.about("")    # not the browser any more
         os.startfile(what)
         task.pause(.5)
         return ""
@@ -290,8 +344,8 @@ def carry_out(task, name, steps):
 
 # ---------------------------------------------------------------- the window where he makes one
 
-LABELS = {"open": "Open program", "close": "Close program", "site": "Open website", "say": "Tell Bebop"}
-HINTS = {"open": "Pick a program or a game, or type its name", "close": "Pick a program, or type its name", "site": "Paste the address, like youtube.com", "say": "Anything you could say, like: volume 40"}
+LABELS = {"open": "Open program", "path": "Open file or folder", "close": "Close program", "site": "Open website", "say": "Tell Bebop"}
+HINTS = {"open": "Pick a program or a game, or type its name", "path": "Paste its path, or press Folder or File", "close": "Pick a program, or type its name", "site": "Paste the address, like youtube.com", "say": "Anything you could say, like: volume 40"}
 
 
 class Pick(QComboBox):
@@ -310,17 +364,18 @@ class Row(QWidget):
         for k in KINDS:
             self.do.addItem(LABELS[k], k)
         self.do.setCurrentIndex(KINDS.index(step["do"]))
-        self.do.setFixedWidth(150)
+        self.do.setFixedWidth(178)
         self.what.setEditable(True)
         self.what.setInsertPolicy(QComboBox.NoInsert)
-        self.what.setMinimumWidth(230)
+        self.what.setMinimumWidth(200)
         self.what.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.what.completer().setCompletionMode(QCompleter.PopupCompletion)
         self.what.completer().setFilterMode(Qt.MatchContains)
         self.all.setChecked(bool(step.get("all")))
         self.all.setToolTip("Also ends what keeps running in the background, like the icon next to the clock.\nOnly after its windows have closed, so it can still ask about unsaved work.")
-        self.browse = self.small("...", "Pick a file on this PC", self.pick_file, 34)
-        line.addWidget(self.do); line.addWidget(self.what, 1); line.addWidget(self.all); line.addWidget(self.browse)
+        self.folder = self.small("Folder", "Pick a folder on this PC", self.pick_folder, 62)
+        self.browse = self.small("File", "Pick a file on this PC", self.pick_file, 46)
+        line.addWidget(self.do); line.addWidget(self.what, 1); line.addWidget(self.all); line.addWidget(self.folder); line.addWidget(self.browse)
         line.addWidget(self.small("↑", "Earlier", lambda: editor.shift(self, -1)))
         line.addWidget(self.small("↓", "Later", lambda: editor.shift(self, 1)))
         line.addWidget(self.small("×", "Remove this step", lambda: editor.drop(self)))
@@ -340,15 +395,28 @@ class Row(QWidget):
         self.what.setEditText(words)
         self.what.lineEdit().setPlaceholderText(HINTS[kind])
         self.all.setVisible(kind == "close")
-        self.browse.setVisible(kind == "open")
+        self.folder.setVisible(kind == "path")
+        self.browse.setVisible(kind in ("open", "path"))
+
+    def start_at(self):
+        """Where the window for picking begins: at what is written there now."""
+        now = place(self.what.currentText())
+        return now if is_file(now) and os.path.exists(now) else ""
 
     def pick_file(self):
-        name, _ = QFileDialog.getOpenFileName(self, "What should it open?")
+        name, _ = QFileDialog.getOpenFileName(self, "What should it open?", self.start_at())
+        if name:
+            self.what.setEditText(os.path.normpath(name))
+
+    def pick_folder(self):
+        name = QFileDialog.getExistingDirectory(self, "Which folder should it open?", self.start_at())
         if name:
             self.what.setEditText(os.path.normpath(name))
 
     def step(self):
         kind, what = self.do.currentData(), self.what.currentText().strip()
+        if kind == "path" or kind == "open" and is_file(place(what)):    # a path in the wrong kind of step works too
+            kind, what = "path", place(what)
         return {"do": kind, "what": what, **({"all": True} if kind == "close" and self.all.isChecked() else {})}
 
 
@@ -357,13 +425,13 @@ class Editor(QDialog):
 
     def __init__(self, hud, ui, shortcut=None, name="", steps=()):
         super().__init__(hud)
-        self.hud, self.ui, self.shortcut, self.rows, self.sure = hud, ui, shortcut, [], False
-        self.names = {"open": [], "close": [], "site": [actions.nice(s) for s in actions.SITES], "say": []}
+        self.hud, self.ui, self.shortcut, self.rows, self.sure, self.gone_ok = hud, ui, shortcut, [], False, None
+        self.names = {"open": [], "path": [], "close": [], "site": [actions.nice(s) for s in actions.SITES], "say": []}
         self.color = shortcut["color"] if shortcut else None
         self.setWindowTitle("Change shortcut" if shortcut else "New shortcut")
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setFont(ui.font(15))
-        self.resize(720, 460)
+        self.resize(780, 460)
         box = QVBoxLayout(self)
         box.setContentsMargins(20, 18, 20, 18); box.setSpacing(10)
         top = QHBoxLayout()
@@ -489,6 +557,12 @@ class Editor(QDialog):
                 return f"One step is empty: {LABELS[s['do']]}."
             if s["do"] == "site" and not address(s["what"]):
                 return f"{s['what']} isn't a web address. Copy it from the top of your browser."
+            if s["do"] == "path" and not is_file(s["what"]):
+                return f"{s['what']} isn't a whole path. Right click the file or folder in Windows, press Copy as path, and paste it here."
+        lost = next((s["what"] for s in steps if s["do"] == "path" and not os.path.exists(s["what"])), None)
+        if lost and lost != self.gone_ok:    # it may be on a disk that isn't connected now
+            self.gone_ok = lost
+            return f"I can't find {lost}. Check it, or press Save again to keep it anyway."
         return ""
 
     def keep(self):
@@ -544,7 +618,7 @@ class Shortcuts:
         if at is None:
             self.shortcuts.append(new)
         else:
-            self.shortcuts[at] = new
+            self.shortcuts[at] = {**new, **({"at": old["at"]} if "at" in old else {})}    # it stays where it is
         self.save_shortcuts()
         self.note(f"{'Made' if at is None else 'Changed'} the shortcut {new['name']}")
 
@@ -553,11 +627,20 @@ class Shortcuts:
         self.save_shortcuts()
         self.note(f"Deleted the shortcut {s['name']}")
 
-    def move_shortcut(self, s, by):
-        i = next(i for i, x in enumerate(self.shortcuts) if x is s)
-        if 0 <= i + by < len(self.shortcuts):
-            self.shortcuts.insert(i + by, self.shortcuts.pop(i))
-            self.save_shortcuts()
+    def place_shortcut(self, s, to, cols):
+        """Puts a button at (column, row). What was there goes to where this one came from. The others get their place now too, so none of them jumps."""
+        cells = arrange(self.shortcuts, cols)
+        came = next((at for at, x in cells.items() if x is s), None)
+        if came is None or came == to:
+            return
+        there = cells.pop(to, None)
+        del cells[came]
+        cells[to] = s
+        if there:
+            cells[came] = there
+        for at, x in cells.items():
+            x["at"] = list(at)
+        self.save_shortcuts()
 
     def run_shortcut(self, s):
         """What a click on its button does."""

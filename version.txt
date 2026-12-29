@@ -1,3 +1,6 @@
-7
-- Quick commands is now Shortcuts: make your own buttons with New, and change them with Edit.
-- A button can open or close programs, open websites or tell Bebop something.
+8
+- Ask more about a card, like "how fast is it" or "tell me more". He adds a short web summary with its source.
+- Cards open right away and fill in while he writes.
+- Shortcut buttons can be dragged to any place, and a step can open a file or folder.
+- Playlists open straight from their address, and "go to my Steam library" works.
+- The glowing ball uses less of the processor.

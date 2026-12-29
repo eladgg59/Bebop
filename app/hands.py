@@ -319,6 +319,7 @@ class Task:
         self.diving = None    # the Skydive worker while he works live
         self.go_on = threading.Event()    # The user said "done" instead of clicking
         self.clicked = False    # did he, so the model needs a new picture
+        self.feed = None    # gets the words of an answer while they are written, for a card that fills in
         self.given = ""    # notes about a friend that the program already picked
         self.no_look = False    # True for a question about the world, so he doesn't talk about the screen
         self.may_message = True    # run() works it out from the user's own words
@@ -526,7 +527,7 @@ class Task:
                     if stuck >= 2:    # he keeps looking at the same picture: make him say what he sees
                         return self.just_answer(messages, call, said)
                 if f["name"] in ("point_out", "draw_card", "draw_shape") and len(calls) == 1 and not said.startswith("Not done") and not self.clicked \
-                        and (f["name"] == "point_out" or not actions.MORE.search(str(self.words))):
+                        and (f["name"] == "point_out" or not actions.MORE.search(actions.plain(str(self.words)))):    # "Hey, show me" is one thing, not two
                     return self.plain_words(f["name"], said)
                 if said.startswith(yours.fill("Not done: $OWNER said no.")):    # then it's over: no other way around it
                     return "Okay, you said no, so I left it."
@@ -793,13 +794,13 @@ class Task:
         if line:
             self.ui.tell(line)
 
-    def from_results(self, system, question):
+    def from_results(self, system, question, most=300, feed=None):
         """A short answer out of search results. Strangers wrote them, so there are no tools and nothing of the conversation."""
-        tools, self.tools = self.tools, False
+        tools, self.tools, self.feed = self.tools, False, feed
         try:
-            msg = self.ask_model([{"role": "system", "content": system}, {"role": "user", "content": question}], 300, system)
+            msg = self.ask_model([{"role": "system", "content": system}, {"role": "user", "content": question}], most, system)
         finally:
-            self.tools = tools
+            self.tools, self.feed = tools, None
         return re.sub(r"<think>.*?</think>", "", msg.get("content") or "", flags=re.S).strip()
 
     def read_here(self, system, question, most):
@@ -828,9 +829,13 @@ class Task:
             body["tools"] = TOOLS
         if self.url not in PLAIN:
             body["chat_template_kwargs"] = {"enable_thinking": False}
+        if self.feed:
+            body["stream"] = True
         req = urllib.request.Request(self.url, json.dumps(body).encode(), {"Content-Type": "application/json"})
         try:
             with actions.HTTP.open(req, timeout=180) as r:
+                if self.feed:
+                    return {"content": self.read_words(r)}
                 got = json.load(r)
             if isinstance(got.get("model"), str) and got["model"].strip():
                 actions.ANSWERED[self.model] = got["model"].strip()
@@ -853,6 +858,22 @@ class Task:
                 PLAIN.add(self.url)
                 return self.send(messages, most)
             raise
+
+    def read_words(self, r):
+        """The answer of the model on this PC while it's being written. feed gets what there is so far."""
+        whole = ""
+        for raw in r:
+            self.check()
+            raw = raw.decode("utf-8", "ignore").strip()
+            if not raw.startswith("data:"):
+                continue
+            if raw[5:].strip() == "[DONE]":
+                break
+            more = ((json.loads(raw[5:]).get("choices") or [{}])[0].get("delta") or {}).get("content") or ""
+            if more:
+                whole += more
+                self.feed(whole)
+        return whole
 
     def direct(self, name, fn):
         """Runs one of the short jobs below, keeps it in the log, and says in plain words what stopped it."""
@@ -1077,31 +1098,50 @@ class Task:
         self.check()
         return self.pc.press_link(t["e"])
 
-    def on_page(self, win, find, seconds=10):
-        """Reads the page again and again until find gives something. Returns (that, the page)."""
-        end, things = time.time() + seconds, []
+    def on_page(self, win, find, seconds=10, still=False):
+        """Reads the page again and again until find gives something. Returns (that, the page).
+        still: also stops when the page has had the same things on it for a while, since then nothing more is coming."""
+        start, things, same = time.time(), [], 0
         while True:
             self.check()
-            things = self.pc.page(win, True)
+            before, things = len(things), self.pc.page(win, True)
             got = find(things)
-            if got or time.time() > end:
+            same = same + 1 if things and len(things) == before else 0
+            if got or time.time() > start + seconds or still and same >= 3 and time.time() > start + 2.5:
                 return got, things
-            self.pause(.5)
+            self.pause(.4)
 
-    def music_tab(self):
-        """The browser window with Apple Music in front, opened if needed."""
+    def music_tab(self, url=""):
+        """The browser window with Apple Music in front, opened if needed. With an address it goes to that page, and waits until the page from before is gone."""
         here = lambda: next((i for i in self.pc.windows() if i["app"] in pclib.BROWSERS and "apple music" in i["title"].lower()), None)
         win = here() or self.find_tab("apple music")
-        if not win:
-            if not actions.open_music():
+        if win:
+            self.ui.screen_mode()
+            if not self.pc.focus(win["id"]):
                 return None
-            for _ in range(30):
-                self.pause(.5)
-                win = here()
-                if win:
-                    break
+            if url and not (url == self.MUSIC_AT["url"] and time.time() - self.MUSIC_AT["at"] < 15):    # the step before opened it just now
+                old = self.looks(self.pc.page(win["id"], True))
+                self.address(url)
+                self.until(lambda: self.looks(self.pc.page(win["id"], True)) != old, 4)
+                self.MUSIC_AT.update(url=url, at=time.time())
+            return win
+        if not (actions.in_chrome(url) if url else actions.open_music()):
+            return None
+        for _ in range(50):
+            self.pause(.3)
+            win = here()
+            if win:
+                break
         self.ui.screen_mode()
+        if url:
+            self.MUSIC_AT.update(url=url, at=time.time())
         return win if win and self.pc.focus(win["id"]) else None
+
+    MUSIC_AT = {"url": "", "at": 0.0}    # the page of Apple Music that was opened last
+
+    @staticmethod
+    def looks(things):
+        return [(t["name"], t["url"]) for t in things if not t.get("button")]
 
     def do_play_music(self, name="", kind=""):
         """Plays one of the user's own playlists, or else a song, and says what Windows reports is playing."""
@@ -1115,10 +1155,10 @@ class Task:
             raise ValueError("say what to play")
         self.ui.step(f"Finding {name[:40]}" if name else "Finding what you played last")
         before = {(p["title"], p["artist"]) for p in self.pc.playing() or [] if p["on"]}
-        win = self.music_tab()
-        if not win:
-            return "I couldn't get Apple Music open in the browser."
         if kind == "recent":
+            win = self.music_tab()
+            if not win:
+                return "I couldn't get Apple Music open in the browser."
             home, _ = self.on_page(win["id"], lambda th: next((t for t in th if t["link"] and re.search(r"/home/?(?:\?|$)", t["url"])), None), 6)
             if not (home and self.hit(home)):
                 self.address(actions.MUSIC)
@@ -1127,35 +1167,61 @@ class Task:
                 self.trail.append(("page", f"{len(things)} things, no recently played {self.pc.page_error}"))
                 return "I can't find Recently Played on Apple Music's home page."
             return self.start(win, t, music.clean(t["name"]), "the last thing you played", before)
-        mine, things = self.on_page(win["id"], music.playlists, 8)
+        # First the playlists whose address he knows: that opens the right page at once.
+        known, read_today = self.ui.playlists(kind == "favorite")
+        fits = music.pick(name, list(known.items()))
+        if len(fits) == 1:
+            return self.play_at(fits[0][1], fits[0][0], "your playlist", before)
+        song = None
+        if not kind and read_today:    # he has read them, and it's none of them
+            song = actions.find_song(name)
+            self.check()
+            if song:
+                return self.play_at(song["url"], song["title"], "the song", before)
+        win = self.music_tab()
+        if not win:
+            return "I couldn't get Apple Music open in the browser."
+        mine, things = self.on_page(win["id"], music.playlists, 6, still=True)
         fits = music.pick(name, mine)
         if not fits:    # the list on the side can be folded up or cut short
             self.address(actions.MUSIC + "/library/playlists")
-            self.pause(1.5)
-            more, things = self.on_page(win["id"], lambda th: music.pick(name, music.playlists(th)), 8)
+            self.pause(1)
+            more, things = self.on_page(win["id"], lambda th: music.pick(name, music.playlists(th)), 8, still=True)
             mine = music.playlists(things) or mine
             fits = more or []
-        self.trail.append(("page", f"{len(things)} things, {len(mine or [])} own playlists, {len(fits)} fit {self.pc.page_error}"))
+        self.ui.know_playlists({n: t["url"].split("?")[0] for n, t in mine or []})
+        self.trail.append(("page", f"{len(things)} things, {len(mine or [])} own playlists, {len(fits)} fit, {sum('/library/' in t['url'] for t in things)} links to the library, window {win['title'][:50]!r} {self.pc.page_error}"))
         if len(fits) > 1:
             return "More than one of your playlists fits: " + ", ".join(f'"{n[:50]}"' for n, _ in fits[:4]) + ". Which one?"
         if fits:
             return self.start(win, fits[0][1], fits[0][0], "your playlist", before)
         if kind:
-            return "I can't see your playlists on Apple Music." if not mine else \
+            return "I can't see your playlists on Apple Music. Open your playlist there, copy its address from the top of the browser, and paste it to me like this: my playlist is, and then the address." if not mine else \
                 f"I don't see a playlist called {name}. You have " + ", ".join(f'"{n[:40]}"' for n, _ in mine[:8]) + "."
-        song = actions.find_song(name)
+        song = song or actions.find_song(name)
         self.check()
         if not song:
             return f"I found no playlist of yours and no song called {name}."
-        self.address(song["url"])
-        return self.start(win, None, song["title"], "the song", before)
+        return self.play_at(song["url"], song["title"], "the song", before)
 
-    def start(self, win, t, title, what, before):
-        """Opens it, presses its play button, and checks with Windows that something new is playing."""
+    def play_at(self, url, title, what, before):
+        """Opens the page of a song or a playlist by its address, and plays it."""
+        win = self.music_tab(url)
+        return self.start(win, None, title, what, before, True) if win else "I couldn't get Apple Music open in the browser."
+
+    def start(self, win, t, title, what, before, there=False):
+        """Opens it, presses its play button, and checks with Windows that something new is playing. there: its page is open already."""
         if t and not self.hit(t):
             return f"I found \"{title}\" but couldn't open it."
-        self.pause(1)
-        button, things = self.on_page(win["id"], lambda th: music.play_button(th, title, t), 12)
+        self.pause(.4)
+
+        def find(things):
+            own = music.play_button(things, title, t)
+            if own:
+                return own
+            now = next((w["title"] for w in self.pc.windows() if w["id"] == win["id"]), "")
+            return music.main_play(things) if there or music.clean(title).lower() in music.clean(now).lower() else None    # never the button of the page from before
+        button, things = self.on_page(win["id"], find, 12)
         if not button:
             names = [music.clean(b["name"])[:25] for b in things if b.get("button") and b["name"]]
             self.trail.append(("page", f"no play button in {len(things)} things. Buttons: {', '.join(names[:30])}"))
@@ -1164,8 +1230,8 @@ class Task:
         if not self.hit(button):
             return f"I opened {what}, \"{title}\", but couldn't press play."
         now = []
-        for _ in range(7):
-            self.pause(1)
+        for _ in range(18):
+            self.pause(.4)
             now = self.pc.playing()
             new = [p for p in now or [] if p["on"] and p["title"] and (p["title"], p["artist"]) not in before]
             if new:

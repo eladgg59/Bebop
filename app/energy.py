@@ -3,7 +3,7 @@ import math
 import random
 
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QRadialGradient
 
 THREADS, BRIGHT, STEPS = 58, 15, 76    # the first BRIGHT ones are thicker and stronger
 LOBES = 6    # bumps around the edge
@@ -74,6 +74,7 @@ class Energy:
                 turns = [(x * w[0] + y * w[1] + z * w[2], size) for w, size in swells]
                 points.append((x, y, z, own, *(size * f(q) for q, size in turns for f in (math.sin, math.cos))))
             self.threads.append(points)
+        self.glow, self.still = None, False    # the light behind the threads as a picture, and is it that picture now
         try:
             self.quick = Quick(self.threads)
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):    # without numpy it takes longer and looks the same
@@ -119,12 +120,27 @@ class Energy:
             c.setAlpha(max(0, min(255, int(alpha))))
             return c
         p.save()
-        p.setPen(Qt.NoPen)
-        g = QRadialGradient(QPointF(cx, cy), R * 1.75)
-        for at, a in ((0, 78), (.42, 58), (.6, 40), (.8, 12), (1, 0)):
-            g.setColorAt(at, tint(a * (1 + .5 * level)))
-        p.setBrush(g)
-        p.drawRect(QRectF(0, 0, w, h))
+        def light(p, x, y):
+            g = QRadialGradient(QPointF(x, y), R * 1.75)
+            for at, a in ((0, 78), (.42, 58), (.6, 40), (.8, 12), (1, 0)):
+                g.setColorAt(at, tint(a * (1 + .5 * level)))
+            p.setPen(Qt.NoPen); p.setBrush(g)
+            p.drawEllipse(QPointF(x, y), R * 1.75, R * 1.75)
+        # The light only changes when he starts or stops talking or thinking. The rest of the time it's a picture that is ready.
+        ratio = p.device().devicePixelRatioF()
+        key = w, h, level, col.rgba(), ratio
+        self.still = bool(self.glow and self.glow[0] == key)
+        if self.still and not self.glow[1]:
+            pic = QPixmap(round(w * ratio), round(h * ratio))
+            pic.setDevicePixelRatio(ratio)
+            pic.fill(Qt.transparent)
+            q = QPainter(pic)
+            light(q, cx, cy)
+            q.end()
+            self.glow = key, pic
+        elif not self.still:
+            self.glow = key, None
+        p.drawPixmap(0, 0, self.glow[1]) if self.still else light(p, cx, cy)
         p.setBrush(Qt.NoBrush)
         # Short straight lines with flat ends look the same as one long bent line here, and Qt draws them several times quicker.
         thin_ones, bright, rough = self.quick.lines(R, *self.swing(cx, cy, t, level)) if self.quick else self.lines(cx, cy, R, t, level)

@@ -203,9 +203,14 @@ def steam_search(q):
     return steam_page("https://store.steampowered.com/search/?term=" + urllib.parse.quote(q))
 
 
-def steam_page(address):
+def steam_library():
+    """Shows his games inside the Steam program."""
+    return steam_page("", "steam://nav/games")
+
+
+def steam_page(address, url=""):
     """Opens a page of the store inside the Steam program, and starts Steam if it's closed."""
-    url = "steam://openurl/" + address
+    url = url or "steam://openurl/" + address
     try:
         if not WIN:
             return False
@@ -462,7 +467,7 @@ def new_chat(text):
     t = re.sub(r"^(hey |ok |okay )?bebop[, ]+", "", re.sub(r"[.!?,]+", " ", text.lower()).strip())
     t = re.sub(r"^(please|can you|could you|can u|ok|okay)\s+", "", re.sub(r"\s+(please|now|bebop)$", "", " ".join(t.split())))
     what = r"(?:the |this |your |our |my )?(?:chat|conversation|context|memory|chat memory|chat context|chat history)"
-    return bool(re.fullmatch(rf"(?:reset|clear|refresh|restart|wipe|forget) {what}|(?:start |open )?(?:a )?new (?:chat|conversation)|reset|start over|"
+    return bool(re.fullmatch(rf"(?:reset|clear|refresh|restart|wipe|forget) {what}|(?:start |open |make |create |begin )?(?:me )?(?:a )?(?:brand )?new (?:chat|conversation)|reset|start over|"
                              r"reset yourself|forget (?:everything|all of that|all that|what we talked about|what i said)", t))
 
 
@@ -690,6 +695,9 @@ def shut_down(t):
     return "sleep" if re.fullmatch(rf"(?:put|send) {THE_PC} to (?:sleep|bed)|(?:sleep|hibernate) {THE_PC}|make {THE_PC} (?:go to )?sleep", t) else ""
 
 
+LIBRARY = re.compile(r"(?:(?:go|switch|take me)(?: back)? to|open(?: up)?|show(?: me)?) (?:my |the )?(?:steam(?:'s)? library|library(?: (?:in|on) steam)?)")
+
+
 def parse(text):
     """Turns text into (action, value), or None if the model should handle it."""
     if close_himself(text):
@@ -704,6 +712,8 @@ def parse(text):
     if web_address(text):
         return "site", web_address(text)
     t = plain(text)
+    if LIBRARY.fullmatch(t) and ("steam" in t or OPENED["name"] == "steam" and time.time() - OPENED["at"] < 600):
+        return "steam_library", None
     asked = timer_question(t)
     if asked is not None:
         return "time_left", asked
@@ -835,7 +845,7 @@ def parse(text):
     if t in ("previous", "previous song", "last song", "go back a song"):
         return "key", ("previous", 1)
     t2 = re.sub(r" (?:on|in|from) (?:apple music|spotify|music)$", "", t)
-    if re.fullmatch(r"(?:(?:play|put on|start) )?(?:my )?(?:fav(?:ou?rite)? (?:playlist|songs|music)|fav(?:ou?rite)?)|(?:play|put on|start) (?:my|the) playlist", t2) and t2 != "favorite":
+    if re.fullmatch(r"(?:(?:play|put on|start) )?(?:my )?(?:fav(?:ou?rite)? (?:playlist|songs|music)|fav(?:ou?rite)?)|(?:play|put on|start) (?:my|the) playlist|(?:play |open |start )?play ?mate(?:'s)? playlist", t2) and t2 != "favorite":
         return "music", ("", "favorite")
     m = re.fullmatch(r"(?:open(?: up)?|show(?: me)?|start(?: up)?|turn on|go to|shuffle|run|launch) (?:my|the) (?:fav(?:ou?rite)? )?(?:(.+?) )?playlist(?: of mine)?", t2)
     if m and not re.search(r"\b(?:youtube|video|new|recent|last|of|for)\b", m[1] or ""):    # "open my playlist" is no program

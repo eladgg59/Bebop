@@ -38,6 +38,7 @@ import games
 import hands
 import honest
 import ink
+import music
 import pccare
 import people
 import pc
@@ -370,8 +371,12 @@ class Core(Panel):
             self.roll({"thinking": .02, "working": .02}.get(s, .004))
         self.t += {"thinking": .05, "working": .05}.get(s, .016) * self.clock.interval() / 33    # the same speed with fewer pictures
         goal = {"speaking": .9, "alarm": 1, "thinking": .5, "working": .5}.get(s, .16)
-        self.level += (goal - self.level) * .12
-        self.update()
+        self.level = goal if abs(goal - self.level) < .002 else self.level + (goal - self.level) * .12
+        if self.level != goal or self.ball or self.editing or self.floating or self.hud.overdrive or not self.energy.still:
+            return self.update()
+        w, h = self.width(), self.height()    # calm: only the ball moves, so only that part is drawn and sent to the screen
+        d = min(w, h) * .53
+        self.update(QRect(int(w / 2 - d), int(h * .47 - d), int(2 * d) + 1, int(2 * d) + 1))
 
     # ---- the file ball: drag spins it, the wheel zooms, a click picks a file
     def roll(self, idle):
@@ -1143,59 +1148,139 @@ class Todo(Panel):
 
 
 class Commands(Panel):
-    """His shortcut buttons, see shortcuts.py. A click runs one, a right click changes it."""
+    """His shortcut buttons, see shortcuts.py. A click runs one, a right click changes it. After Edit he can drag each one to any place."""
     title = "Shortcuts"
-    changing, first = False, 0    # does a click change the button now, and which one comes first if there are too many
+    changing, page = False, 0    # does a click change the button now, and which page is shown if there are too many
+    GAP = 7
 
     def build(self):
-        self.tiles = []
+        self.tiles, self.held, self.grid = [], None, None
 
     def draw(self, p, r):
         self.tiles = []
-        rows = self.hud.shortcuts
+        rows, gap = self.hud.shortcuts, self.GAP
+        changing = self.changing and not self.editing and not self.floating
+        cols = max(1, int((r.width() + gap) // 92))
+        if cols > 2 and r.height() > 150:
+            cols = max(2, int((r.width() + gap) // 112))
+        cells = shortcuts.arrange(rows, cols)
+        most = max(1, int((r.height() + gap) // 37))
+        need = max((y for _, y in cells), default=0) + 1 + (changing and len(cells) % cols == 0 and len(cells) >= cols)    # room to drag to, also when all is full
+        lines = need if need <= most else most
+        if changing:
+            lines = min(most, max(lines, int((r.height() + gap) // 53)))
+        pages = math.ceil(need / lines)
+        self.page = min(self.page, pages - 1)
         if not self.editing and not self.still:
-            x = self.width() - (46 if self.floating else 16)
-            for label, fn, wide in (("Done" if self.changing else "Edit", self.flip, 52), ("New", self.hud.edit_shortcut, 48)):
+            x, tight = self.width() - (46 if self.floating else 16), self.width() < 300
+            for label, fn, wide in ((f"{self.page + 1}/{pages}", self.turn, 44),) * (pages > 1) + (("Done" if self.changing else "Edit", self.flip, 52), ("+" if tight else "New", self.hud.edit_shortcut, 30 if tight else 48)):
                 x -= wide
                 self.button(p, QRectF(x, 10, wide - 6, 24), label, fn, "#ffb84d" if label == "Done" else None, px=13)
         if not rows:
             return text(p, QRectF(r.x(), r.y(), r.width(), 24), "Press New to make a button", 14, DIM)
-        cols = max(1, int((r.width() + 7) // 92))
-        if cols > 2 and r.height() > 150:
-            cols = max(2, int((r.width() + 7) // 112))
-        room = cols * max(1, int((r.height() + 7) // 37))
-        self.first = self.first if self.first < len(rows) and len(rows) > room else 0
-        shown = rows[self.first:self.first + (room - 1 if len(rows) > room > 1 else room)]
-        cells = len(shown) + (len(rows) > room > 1)
-        lines = math.ceil((room if len(rows) > room else cells) / cols)
-        bw, bh = (r.width() - 7 * (cols - 1)) / cols, min(46, (r.height() - 7 * (lines - 1)) / lines)
-        spot = lambda i: QRectF(r.x() + i % cols * (bw + 7), r.y() + i // cols * (bh + 7), bw, bh)
-        for i, s in enumerate(shown):
-            col = None if s["color"] is None else ACCENTS[s["color"]]
-            self.button(p, spot(i), s["name"], lambda s=s: self.hud.edit_shortcut(s) if self.changing else self.hud.run_shortcut(s), "#ffb84d" if self.changing else col)
-            self.tiles.append((spot(i), s))
-        if cells > len(shown):
-            self.button(p, spot(len(shown)), "More", lambda n=self.first + len(shown): setattr(self, "first", n if n < len(rows) else 0), DIM)
+        bw, bh = (r.width() - gap * (cols - 1)) / cols, min(46, (r.height() - gap * (lines - 1)) / lines)
+        spot = lambda x, y: QRectF(r.x() + x * (bw + gap), r.y() + y * (bh + gap), bw, bh)
+        self.grid = cols, lines, bw + gap, bh + gap, pages
+        first, held = self.page * lines, self.held if self.held and self.held[3] else None
+        to = self.cell_at(held[2]) if held else None
+        if changing:    # the empty places
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(color(DIM, 60), 1, Qt.DotLine))
+            for x in range(cols):
+                for y in range(lines):
+                    if (x, y + first) not in cells:
+                        p.drawRoundedRect(spot(x, y), 7, 7)
+        paint = lambda box, s: self.button(p, box, s["name"], lambda: self.hud.run_shortcut(s), None if s["color"] is None else ACCENTS[s["color"]])
+        for (x, y), s in sorted(cells.items(), key=lambda c: (c[0][1], c[0][0])):
+            if first <= y < first + lines and not (held and held[0] is s):
+                paint(spot(x, y - first), s)
+                self.tiles.append((spot(x, y - first), s))
+                if changing:
+                    self.hits.pop()    # a press there starts a drag, see below
+        if held:
+            if to:
+                p.setBrush(color("#ffb84d", 40)); p.setPen(QPen(QColor("#ffb84d"), 1.6))
+                p.drawRoundedRect(spot(to[0], to[1] - first), 7, 7)
+            box = QRectF(held[2] - held[1], spot(0, 0).size())
+            p.setPen(Qt.NoPen); p.setBrush(QColor(10, 40, 62, 235)); p.drawRoundedRect(box, 7, 7)
+            paint(box, held[0])
+            self.hits.pop()
+
+    def tick(self):
+        if self.hud.ticks % 5 == 0 or self.floating:    # nothing in it changes by itself, and a real change draws it right away
+            self.update()
 
     def flip(self):
-        self.changing = not self.changing
+        self.changing, self.held = not self.changing, None
+
+    def turn(self):
+        self.page = (self.page + 1) % (self.grid or (0, 0, 0, 0, 1))[4]
+
+    def cell_at(self, pos):
+        """The place (column, row) under the mouse, or None outside the buttons."""
+        cols, lines, w, h, _ = self.grid
+        x, y = (pos.x() - self.body().x()) // w, (pos.y() - self.body().y()) // h
+        return (int(x), int(y) + self.page * lines) if 0 <= x < cols and 0 <= y < lines else None
+
+    def under(self, pos):
+        return next(((r, s) for r, s in self.tiles if r.contains(pos)), (None, None))
 
     def mouseMoveEvent(self, e):
+        if self.held:
+            s, off, _, moved = self.held
+            moved = moved or (e.position() - off - self.under_start).manhattanLength() > 6
+            self.held = s, off, e.position(), moved
+            self.setCursor(Qt.ClosedHandCursor if moved else Qt.PointingHandCursor)
+            return self.update()
         super().mouseMoveEvent(e)
-        s = next((s for r, s in self.tiles if r.contains(e.position())), None)
-        tip = "" if not s or self.editing else "Click to change it" if self.changing else shortcuts.describe(s)
+        _, s = self.under(e.position())
+        changing = self.changing and not self.floating
+        if s and changing and not self.editing:
+            self.setCursor(Qt.OpenHandCursor)
+        tip = "" if not s or self.editing else "Drag it to another place, or click to change it" if changing else shortcuts.describe(s)
         if tip != self.toolTip():
             self.setToolTip(tip)
 
     def mousePressEvent(self, e):
-        s = next((s for r, s in self.tiles if r.contains(e.position())), None)
-        if e.button() != Qt.RightButton or not s or self.editing:
+        box, s = self.under(e.position())
+        if s and not self.editing and e.button() == Qt.LeftButton and self.changing and not self.floating:
+            self.under_start = box.topLeft()
+            self.held = s, e.position() - box.topLeft(), e.position(), False    # which one, where he holds it, the mouse, did it move
+            return
+        if e.button() != Qt.RightButton or not s or self.editing or self.held:
             return super().mousePressEvent(e)
         m = self.hud.menu()
         m.addAction("Change", lambda: self.hud.edit_shortcut(s))
-        m.addAction("Move earlier", lambda: self.hud.move_shortcut(s, -1))
-        m.addAction("Move later", lambda: self.hud.move_shortcut(s, 1))
+        if not self.floating:
+            cols, lines, _, _, pages = self.grid
+            if not self.changing:
+                m.addAction("Move", self.flip)
+            for n in range(pages):
+                if pages > 1 and n != self.page:
+                    m.addAction(f"Move to page {n + 1}", lambda n=n: self.to_page(s, n))
         m.exec(e.globalPosition().toPoint())
+        self.update()
+
+    def to_page(self, s, n):
+        """The first free place on that page, or a swap with its last one."""
+        cols, lines, *_ = self.grid
+        cells = shortcuts.arrange(self.hud.shortcuts, cols)
+        spots = [(x, y) for y in range(n * lines, (n + 1) * lines) for x in range(cols)]
+        self.hud.place_shortcut(s, next((c for c in spots if c not in cells), spots[-1]), cols)
+        self.page = n
+
+    def mouseReleaseEvent(self, e):
+        if not self.held:
+            return super().mouseReleaseEvent(e)
+        (s, _, _, moved), self.held = self.held, None
+        if not moved:
+            self.hud.edit_shortcut(s)
+        else:
+            to = self.cell_at(e.position())
+            if to and any(x is s for x in self.hud.shortcuts):
+                self.hud.place_shortcut(s, to, self.grid[0])
+        self.setCursor(Qt.ArrowCursor)
+        self.update()
 
 
 class Music(Panel):
@@ -1623,6 +1708,25 @@ class Helper:
     def favorite(self):
         return self.hud.playlist
 
+    def playlists(self, favorite=False):
+        """({name: address} of his playlists that are known, were they all read in the last day). An address in one of his shortcuts counts too."""
+        known, his = dict(self.hud.playlist_at), self.hud.playlist
+        if favorite and his and his not in known:
+            for s in self.hud.shortcuts:
+                at = next((a for a in (music.address(x["what"]) for x in s["steps"] if x["do"] == "site") if a), "")
+                if at and (music.pick(his, [(s["name"], 0)]) or re.search(r"playlist|music|favou?rite", s["name"], re.I)):
+                    return {his: at}, False
+        return known, time.time() - self.hud.playlists_read < 86400
+
+    def know_playlists(self, found):
+        """Remembers where his playlists are, so the next time needs no search."""
+        def fn():
+            self.hud.playlists_read = time.time()
+            if any(self.hud.playlist_at.get(n) != at for n, at in found.items()):
+                self.hud.playlist_at.update(dict(list(found.items())[:200]))
+                self.hud.save()
+        self.hud.please.emit(fn)
+
     # ---- drawing
     def drawing(self, fn):
         """Runs something on the pen, unless this task was stopped meanwhile."""
@@ -1836,10 +1940,12 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         self.loud = max(0, min(100, data["loud"]))    # his voice's volume in percent, not the PC's
         self.loud_bar, self.loud_drag = QRectF(), False
         self.playlist = data["playlist"]    # his favorite one
+        self.playlist_at, self.playlists_read = {k: v for k, v in data["playlist_at"].items() if isinstance(v, str) and music.address(v)}, 0.0    # where his playlists are, by name
         self.sounds = data["sounds"]    # the small ones for heard, done and failed
         self.overdrive = data["overdrive"]    # his other look, see skin.py
         skin.wear(sys.modules[__name__], self.overdrive)
         self.skin_at, self.typed = 0.0, False    # when the look changed, if nothing else was asked since. typed: is this request from the keyboard?
+        self.draft = None, None    # the title of a card that is still being written, and the card before
         self.told_of = None, 0.0    # the last topic he told about, and when
         self.tour = None    # the card with a topic that he's reading from now: (what its parts are called, the box)
         self.slow_told = False    # did he say that the model runs on the processor
@@ -1901,7 +2007,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
 
     # ---- saving
     def load(self):
-        base = {"layout": copy.deepcopy(DEFAULT), "todo": [], "timers": [], "notes": "", "slots": {}, "mic": True, "voice": True, "loud": 100, "free": False, "calls": False, "playlist": "", "files": True, "links_off": [], "look": "neurons", "dive": False, "cards": copy.deepcopy(abilities_page.LAYOUT), "card_slots": {}, "float_at": {}, "overdrive": False, "sounds": True}
+        base = {"layout": copy.deepcopy(DEFAULT), "todo": [], "timers": [], "notes": "", "slots": {}, "mic": True, "voice": True, "loud": 100, "free": False, "calls": False, "playlist": "", "playlist_at": {}, "files": True, "links_off": [], "look": "neurons", "dive": False, "cards": copy.deepcopy(abilities_page.LAYOUT), "card_slots": {}, "float_at": {}, "overdrive": False, "sounds": True}
         try:
             got = json.loads(SAVE.read_text(encoding="utf-8"))
             good = lambda lay, kinds=KINDS: [i for i in lay if i[0] in kinds and len(i) == 6 and i[1] + i[3] <= COLS and i[2] + i[4] <= ROWS]
@@ -1917,11 +2023,11 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
                 SAVE.replace(SAVE.with_suffix(".broken.json"))
             except OSError:
                 pass
-            base = {"layout": copy.deepcopy(DEFAULT), "todo": [], "timers": [], "notes": "", "slots": {}, "mic": True, "voice": True, "loud": 100, "free": False, "calls": False, "playlist": "", "files": True, "links_off": [], "look": "neurons", "dive": False, "cards": copy.deepcopy(abilities_page.LAYOUT), "card_slots": {}, "float_at": {}, "overdrive": False, "sounds": True}
+            base = {"layout": copy.deepcopy(DEFAULT), "todo": [], "timers": [], "notes": "", "slots": {}, "mic": True, "voice": True, "loud": 100, "free": False, "calls": False, "playlist": "", "playlist_at": {}, "files": True, "links_off": [], "look": "neurons", "dive": False, "cards": copy.deepcopy(abilities_page.LAYOUT), "card_slots": {}, "float_at": {}, "overdrive": False, "sounds": True}
         return base
 
     def save(self):
-        data = {"layout": [p.item for p in self.panels if not p.guest], "todo": self.todo, "timers": self.timers, "notes": self.notes, "slots": self.slots, "mic": self.mic, "voice": self.voice, "loud": self.loud, "free": self.free, "calls": self.calls, "playlist": self.playlist, "files": self.files, "links_off": self.links_off, "look": self.look, "dive": self.dive, "cards": [c.item for c in self.cards], "card_slots": self.card_slots, "float_at": self.float_at, "overdrive": self.overdrive, "sounds": self.sounds}
+        data = {"layout": [p.item for p in self.panels if not p.guest], "todo": self.todo, "timers": self.timers, "notes": self.notes, "slots": self.slots, "mic": self.mic, "voice": self.voice, "loud": self.loud, "free": self.free, "calls": self.calls, "playlist": self.playlist, "playlist_at": self.playlist_at, "files": self.files, "links_off": self.links_off, "look": self.look, "dive": self.dive, "cards": [c.item for c in self.cards], "card_slots": self.card_slots, "float_at": self.float_at, "overdrive": self.overdrive, "sounds": self.sounds}
         try:
             tmp = SAVE.with_suffix(".tmp")
             tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -2324,7 +2430,8 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
             except psutil.Error:
                 used[name] = 0.0
         old, self.used = self.used, (now, used)
-        return "" if not old else "processor use: " + ", ".join(f"{n} {max(0, used[n] - old[1][n]) / (now - old[0]) / cores * 100:.2f}%" for n in used) + f" of {cores} threads, {'in sight' if self.seen else 'covered or minimized'}"
+        memory = "" if not used["window"] else f", memory {psutil.Process().memory_info().rss / 1e6:.0f} MB"
+        return "" if not old else "processor use: " + ", ".join(f"{n} {max(0, used[n] - old[1][n]) / (now - old[0]) / cores * 100:.2f}%" for n in used) + f" of {cores} threads, {'in sight' if self.seen else 'covered or minimized'}" + memory
 
     def tick(self):
         self.front.check()
@@ -2767,11 +2874,12 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
             return
         self.skin_at = 0.0
         topic = tellme.wants(line)
-        if topic:
+        mine = askfiles.sure(askfiles.parse(line, bool(self.current_file())), self.every[0] if self.every else ()) or re.search(r"\w\.[a-z][a-z0-9]{1,4}\b", line.lower())    # what he asks about his files never goes online
+        if topic and not (mine and (tellme.WHAT.fullmatch(actions.plain(line).strip(" ?!.")) or "." in topic)):
             self.stop(quiet=True)
             return self.begin(line, lambda task: self.find_topic(task, topic))
         how = webfind.asks(line)
-        if how and not people.mentioned(line):
+        if how and not mine and not people.mentioned(line):
             self.stop(quiet=True)
             return self.begin(line, lambda task: self.find_way(task, how))
         tycoon = devtycoon.wants(line)
@@ -2827,6 +2935,13 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
             QGuiApplication.clipboard().setText("\n".join(f"{who}  {said}" for who, said in self.log[:None if quiet else -1]))
             self.note("Copied the conversation")
             return self.answer_now("I copied our conversation. Paste it with Ctrl+V.")
+        at = music.address(line)
+        if at and re.search(r"\bplaylist\b", line.replace(at, ""), re.I):    # "my playlist is https://music.apple.com/..."
+            name = re.sub(r"[\"“”]", "", (re.search(r"(?:called|named) (.+?)(?: (?:is|at)\b|$)", line.replace(at, "").strip(), re.I) or ["", ""])[1]).strip(" .:")
+            self.playlist = name or self.playlist or "My playlist"
+            self.playlist_at[self.playlist] = at
+            self.save()
+            return self.answer_now(f"Got it. That's where {self.playlist} is, so \"play my playlist\" goes straight there.")
         fav = actions.new_favorite(line)
         if fav:
             self.playlist = fav
@@ -3146,6 +3261,8 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         helper = Helper(self, self.job)
         helper.task = self.task = hands.Task(helper)
         self.task.card = ""
+        if not work and ink.wants(line) == "card":
+            self.ink.wait_card()
         self.task.said, self.task.heard = line, [m["content"] for m in self.history[:-1]]
         threading.Thread(target=self.think, args=(self.job, self.task, [{"role": m["role"], "content": m["content"]} for m in self.history], work), daemon=True).start()
 
@@ -3229,6 +3346,9 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         if ok and task and getattr(task, "card", ""):    # "show me the weather"
             self.show_float(task.card, line)
         topic = ok and task and getattr(task, "topic", None)
+        self.ink.done_waiting()
+        if not topic:
+            self.end_draft()
         self.bar.finish(topic["title"] if topic else line)
         if topic:
             self.show_topic(topic, job)
@@ -3250,6 +3370,8 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
             self.queue = []
         task, self.task = self.task, None
         self.job += 1
+        self.end_draft()
+        self.ink.done_waiting()
         if task:
             task.stop()
             if self.history and self.history[-1]["role"] == "user":
@@ -3307,13 +3429,21 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
     # ---- his look and his small sounds
     def about_himself(self, line):
         """True if this was about one of those, and is done."""
-        (topic, at), self.told_of = self.told_of, (None, 0.0)
-        if topic and time.time() - at < 180 and CARD_AGAIN.fullmatch(actions.plain(line).strip(" ?!.")):    # the card is ready, no model has to draw it
-            self.stop(quiet=True)
-            self.show_float(topic["title"], topic)
-            self.told_of = topic, at
-            self.answer_now("Here's the card.")
-            return True
+        topic, at = self.told_of
+        after = lambda m: m["role"] == "user" and m.get("at", 0) > at and not actions.small_talk(str(m["content"])) and not webfind.FILLER.fullmatch(re.sub(r"[^a-z -]", "", str(m["content"]).lower()).strip())
+        shown = any(isinstance(f.box, self.Topic) for f in self.floats)
+        if topic and time.time() - at < (600 if shown else 180) and not any(after(m) for m in self.history):    # nothing else came in between
+            if CARD_AGAIN.fullmatch(actions.plain(line).strip(" ?!.")):    # the card is ready, no model has to draw it
+                self.stop(quiet=True)
+                self.show_float(topic["title"], topic)
+                self.told_of = topic, time.time()
+                self.answer_now("Here's the card.")
+                return True
+            more = webfind.follow(line, topic["title"])
+            if more:
+                self.stop(quiet=True)
+                self.begin(line, lambda task: self.find_more(task, topic, *more))
+                return True
         look, small = skin.wants(line, self.overdrive, time.time() - self.skin_at < 180), sounds.wants(line)
         if look:
             self.set_overdrive(look == "on")
@@ -3372,9 +3502,10 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
             task.kept = f"About {got['title']}, from Wikipedia: " + " ".join(got["story"])[:900]
             return got["story"][0]
         task.trail.append(("looked", why))
+        fill = self.open_draft(task, name)
         results, online = webfind.look(topic, unknown)
         task.check()
-        said = webfind.answer(task.from_results(webfind.RULES, webfind.question(topic, results)), results) if results else None
+        said = webfind.answer(task.from_results(webfind.RULES, webfind.question(topic, results), feed=fill), results) if results else None
         task.trail.append(("looked", f"web: {len(results)} results, {'answered from them' if said else 'nothing about it'}" if online or results else "the search didn't answer"))
         if said:
             said["text"] = task.in_english(said["text"])
@@ -3391,19 +3522,49 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
 
     def find_way(self, task, how):
         """"How to ... in ...": from the web, since the model makes such things up. It answers by itself only if the web has nothing."""
+        title = how[:1].upper() + how[1:]
+        fill = self.open_draft(task, title)
         try:
             results = webfind.web(how, 1100)[:webfind.MOST]
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             results = []
             task.trail.append(("looked", f"the search didn't answer: {type(e).__name__}: {e}"))
         task.check()
-        said = webfind.answer(task.from_results(webfind.HOW_RULES, webfind.question(how, results, "The question")), results) if results else None
+        said = webfind.answer(task.from_results(webfind.HOW_RULES, webfind.question(how, results, "The question"), feed=fill), results) if results else None
         task.trail.append(("looked", f"web: {len(results)} results, {'answered from them' if said else 'nothing about it'}"))
         if not said:
             task.no_look = True
             raise hands.AskModel
         said["text"] = task.in_english(said["text"])
-        task.topic = webfind.card(how[:1].upper() + how[1:], said)
+        task.topic = webfind.card(title, said)
+        return f"From {said['sites']}: {said['text']}"
+
+    def more_about(self, topic):
+        """The button on a card: a short summary from the web, and more with the next click."""
+        self.stop(quiet=True)
+        self.begin(f"Tell me more about {topic['title']}", lambda task: self.find_more(task, topic, "more" if topic.get("from") or topic.get("more") else "short", ""))
+
+    def find_more(self, task, topic, how, ask):
+        """Searches the web without opening anything, and adds the answer to the card. ask: his question, or "" for more in general."""
+        look = ask or topic.get("ask") or topic["title"]
+        rules, long, most = webfind.FULL[how]
+        fill = self.open_draft(task, topic["title"], topic, how, ask)
+        try:
+            results = webfind.web(look, long)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            task.trail.append(("looked", f"the search didn't answer: {type(e).__name__}: {e}"))
+            return "The web search didn't answer. Try again in a bit."
+        task.check()
+        close = [r for r in results if webfind.about_it(topic["title"], r)]
+        results = (close if close or topic.get("from") else results)[:webfind.MOST]    # a name that Wikipedia doesn't know could be somebody else
+        known = " ".join(w for part in (topic, *(topic.get("more") or [])) for w in part["story"])[:1500]
+        words = webfind.question(look, results, yours.fill(f"It's about {topic['title']}.\n$OWNER was told already: {known}\nThe question") if ask else yours.fill(f"$OWNER was told already: {known}\nTell more about"))
+        said = webfind.answer(task.from_results(rules, words, most, fill), results) if results else None
+        task.trail.append(("looked", f"web, {how}: {len(results)} results, {'answered from them' if said else 'nothing about it'}"))
+        if not said:
+            return "I found nothing about that on the web." if ask else f"I found nothing more about {topic['title']} on the web."
+        said["text"] = task.in_english(said["text"])
+        task.topic = webfind.add(topic, how, ask, said)
         return f"From {said['sites']}: {said['text']}"
 
     @staticmethod
@@ -3414,19 +3575,62 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
             raise hands.AskModel
         return ""
 
+    def open_draft(self, task, title, *more):
+        """Opens the card at once and returns what fills it in while the model writes. more: the card that it's added to, how much, and the question."""
+        job, born, last = self.job, time.time(), [0.0]
+
+        def put(text=""):
+            def show():
+                if job != self.job or self.task is not task:    # stopped, or done already
+                    return
+                self.draft = title, more[0] if more else None
+                self.put_card(webfind.draft(title, *more, text=text))
+            self.please.emit(show)
+
+        def fill(said):
+            text = webfind.so_far(said)
+            if text and time.time() - last[0] > .12:
+                if not last[0]:
+                    task.trail.append(("looked", f"first words on the card after {time.time() - born:.1f} s"))
+                last[0] = time.time()
+                put(text)
+        put()
+        return fill
+
+    def end_draft(self):
+        """Nothing came of it: the card goes away, or is again what it was before."""
+        (title, before), self.draft = self.draft, (None, None)
+        f = next((f for f in self.floats if title and isinstance(f.box, self.Topic) and f.box.got["title"] == title), None)
+        if f and f.box.got.get("draft"):
+            self.put_card(before) if before else self.drop_float(f)
+
+    def put_card(self, got):
+        """The card of this topic with these words, in the same place if it's open already. There is only one at a time."""
+        old = next((f for f in self.floats if isinstance(f.box, self.Topic) and f.box.got["title"] == got["title"]), None)
+        for f in [f for f in self.floats if isinstance(f.box, self.Topic) and f is not old]:
+            self.drop_float(f)
+        if not old:
+            return self.show_float(got["title"], got)
+        old.resize(*old.box.put(got["title"], got))
+        old.box.setGeometry(old.rect())
+        room, spot = old.screen().availableGeometry(), old.pos()
+        old.move(max(room.left(), min(spot.x(), room.right() - old.width())), max(room.top(), min(spot.y(), room.bottom() - old.height())))
+        old.box.update()
+        old.raise_()
+        return old
+
     def show_topic(self, got, job):
         """The card, his voice with the pointer, and then the pictures as they come in."""
-        for f in [f for f in self.floats if isinstance(f.box, self.Topic)]:
-            self.drop_float(f)
-        box = self.show_float(got["title"], got).box
+        self.draft = None, None
+        box = self.put_card(got).box
         if self.voice:
             self.tour = f"{job}:", box
-            for i, words in enumerate(got["story"]):
+            for i, words in list(enumerate(box.words))[-(got.get("new") or len(box.words)):]:
                 self.ears.tell(do="say", text=words, tag=f"{job}:{i}")
 
         def show(i, data):
             self.please.emit(lambda: box.floating in self.floats and box.show_picture(i, data))
-        if got["links"]:
+        if got["links"] and not box.pics:
             threading.Thread(target=tellme.pictures, args=(got["links"], show), daemon=True).start()
 
     def on_tour(self, e):
@@ -3438,7 +3642,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         i = int(part[len(name):])
         if e["event"] == "saying":
             box.point(i)
-        elif i == len(box.got["story"]) - 1:
+        elif i == len(box.words) - 1:
             box.point(None)
             self.tour = None
 
@@ -3560,6 +3764,9 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
             self.add_timer(*v)
             m, s = divmod(v[0], 60)
             return "Timer set for " + (f"{m} min" if m else "") + (" " if m and s else "") + (f"{s} sec" if s else "") + ".", f"Timer: {v[1]}"
+        if action == "steam_library":
+            ok = actions.steam_library()
+            return ("Steam's library is open.", "Opened Steam's library") if ok else (no, None)
         if action == "time_left":
             return self.time_left(v), "Told the time left"
         if action == "no_timer":
