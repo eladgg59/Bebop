@@ -426,7 +426,7 @@ class Floats:
 
     def keep_spot(self, f):
         """He put it there, so it opens there the next time, and "it" means this one."""
-        self.float_at["ball" if f is self.ball_card else f.kind] = [f.x(), f.y()]
+        self.float_at["ball" if f is self.ball_card else self.spot_name(f.kind, f)] = [f.x(), f.y()]
         self.float_it = f, time.monotonic()
         self.save_soon.start(800)
 
@@ -518,9 +518,13 @@ class Floats:
         if self.ball_card and self.ball_card.top:
             self.ball_card.in_front(False)
 
+    def spot_name(self, kind, f):
+        """All cards about a topic share one place."""
+        return "topic" if isinstance(f.box, self.Topic) else kind
+
     def float_spot(self, kind, f):
         """Where he left this card the last time, or else a free place on the right of the screen with the mouse."""
-        at = self.float_at.get(kind)
+        at = self.float_at.get(self.spot_name(kind, f))
         if at and any(s.availableGeometry().contains(QRect(QPoint(*at), f.size()).center()) for s in QGuiApplication.screens()):
             return QPoint(*at)
         g, gap = ink.Ink.screen_at(), 14

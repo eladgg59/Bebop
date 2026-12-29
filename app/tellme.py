@@ -18,7 +18,7 @@ import actions
 
 SITE = "https://en.wikipedia.org"
 AGENT = {"User-Agent": "Bebop desktop assistant/1.0 (personal use)"}
-ASKS = re.compile(r"(?:tell me|teach me|talk to me|show me|give me|get me|i want|find me)(?: (?:some|more|a bit|a little|a bit more|everything|something|all))?(?: (?:info(?:rmation)?|facts?|details|stuff|things))?(?: you know)? (?:about|on|regarding) (.+)"
+ASKS = re.compile(r"(?:tell me|teach me|explain(?: to me| me)?|talk to me|show me|give me|get me|i want|find me)(?: (?:some|more|a bit|a little|a bit more|everything|something|all))?(?: (?:info(?:rmation)?|facts?|details|stuff|things))?(?: you know)? (?:about|on|regarding) (.+)"
                   r"|(?:what|how much) do you know about (.+)|(?:info(?:rmation)?|facts?)(?: card)? (?:about|on) (.+)|explain (.+?) (?:visually|with (?:some )?pictures|in pictures|on a card)|(?:who is|who's|who was|who are|who were) (.+)")
 SURE = re.compile(r"\b(?:info(?:rmation)?|facts?|about|regarding|visually|pictures?|card)\b")
 # talk about himself, his friends or his PC is no topic for an encyclopedia
@@ -184,7 +184,14 @@ def article(topic):
     hit = page(name)    # the exact name, or one that leads to it: "RTX 5080" is part of "GeForce RTX 50 series"
     if hit:
         return hit
-    for found in (ask(action="query", list="search", srsearch=topic, srlimit=4, srprop="").get("query") or {}).get("search", []):
+    got = ask(action="query", list="search", srsearch=topic, srlimit=4, srprop="", srinfo="suggestion").get("query") or {}
+    meant = (got.get("searchinfo") or {}).get("suggestion") or ""    # "quantom physics" finds nothing, but Wikipedia knows what was meant
+    if meant and near(topic, meant):
+        hit = page(meant[:1].upper() + meant[1:])
+        if hit:
+            return hit
+        got["search"] = (got.get("search") or []) + ((ask(action="query", list="search", srsearch=meant, srlimit=3, srprop="").get("query") or {}).get("search") or [])
+    for found in got.get("search") or []:
         if near(topic, found["title"]) or len(topic.split()) > 1:
             hit = page(found["title"])
             if hit and near(topic, hit["title"], hit["extract"]):

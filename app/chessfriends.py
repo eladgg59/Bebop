@@ -29,6 +29,7 @@ IDLE = 120    # after this many seconds without a move of the other one a game d
 PAUSE, SOON, LINES = 12, 5, 25    # seconds between two lines in a chat, the same for big moments, and how many in one game before the last one
 CHECK = 8.0    # seconds between two looks at whose turn it is
 BREAK = 5.0    # seconds before he connects again
+REFUSED = 3    # after so many times "400" in a row he leaves a game alone: Lichess has games that a bot account may not play, such as one from the lobby
 
 WITH = r"(?:(?:play )?(?:chess )?(?:with|for|against) (?:my |the )?friends?(?: (?:in|on|at))?(?: (?:chess|lichess))?|lichess(?: bot| account)?|(?:the )?(?:friends|friend) chess|chess friends)"
 ON = re.compile(rf"(?:(?:turn|switch) on|start|open|enable|set ?up|activate|connect(?: to)?) {WITH}|(?:turn|switch) {WITH} on|let (?:my |the )?friends? (?:play|challenge|fight) (?:chess )?(?:against |with |vs )?(?:you|bebop|him)(?: (?:in|at|on) (?:chess|lichess))?"
@@ -140,6 +141,7 @@ class Friends:
 
     def __init__(self, tell, brain):
         self.tell, self.brain, self.stopped, self.games, self.lock = tell, brain, threading.Event(), {}, threading.Lock()
+        self.closed = set()    # games that Lichess doesn't let him play
         self.no_chat = 0    # no lines before this time, because Lichess asked for a break
         self.name, self.taken = load().get("name", ""), {}    # taken: challenges he accepted, and when
         note(f"---- on as {self.name}")
@@ -170,6 +172,8 @@ class Friends:
                 game = row.get("gameId")
                 with self.lock:
                     known = self.games.get(game)
+                if game in self.closed:
+                    continue
                 if game and known is None:
                     note(f"{game} was missing")
                     self.start(game)
@@ -238,7 +242,7 @@ class Friends:
 
     def start(self, game):
         with self.lock:
-            if game in self.games:
+            if game in self.games or game in self.closed:
                 return
             self.games[game] = {"who": "somebody", "at": time.time()}
         threading.Thread(target=self.play, args=(game,), daemon=True).start()
@@ -247,11 +251,13 @@ class Friends:
         """One game, from the first move to the end."""
         import chess
         brain, first, white, tries, over, talk = None, True, True, 0, False, Talk(self, game)
+        refused = 0
         fine = True    # did Lichess take his last move?
         try:
             while not self.stopped.is_set() and not over and tries < 30:
                 try:
                     for e in self.lines(f"/api/bot/game/stream/{game}", self.games[game]):
+                        refused = 0
                         if e["type"] == "gameFull":
                             white = (e["white"].get("id") or "").lower() == self.name.lower()
                             foe = e["black" if white else "white"]
@@ -300,6 +306,11 @@ class Friends:
                 except urllib.error.HTTPError as e:
                     note(f"{game} stream: {e.code}")
                     if e.code == 404:
+                        break
+                    refused = refused + 1 if e.code == 400 else 0
+                    if refused >= REFUSED:    # it once asked every 5 seconds for hours, for a game from the lobby
+                        note(f"{game} can't be played by a bot, so I leave it alone: {e.read()[:150].decode('utf-8', 'replace')}")
+                        self.closed.add(game)
                         break
                     tries += 1
                     self.stopped.wait(65 if e.code == 429 else BREAK)

@@ -1795,6 +1795,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats):
         self.sounds = data["sounds"]    # the small ones for heard, done and failed
         self.overdrive = data["overdrive"]    # his other look, see skin.py
         skin.wear(sys.modules[__name__], self.overdrive)
+        self.skin_at, self.typed = 0.0, False    # when the look changed, if nothing else was asked since. typed: is this request from the keyboard?
         self.tour = None    # the card with a topic that he's reading from now: (what its parts are called, the box)
         self.slow_told = False    # did he say that the model runs on the processor
         self.picked_at = 0.0    # when he last chose a video for the user
@@ -2667,7 +2668,11 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats):
         line = self.entry.text().strip()
         if line:
             self.entry.clear()
-            self.say(line)
+            self.typed = True    # so during a game he can be sure that it's for him
+            try:
+                self.say(line)
+            finally:
+                self.typed = False
 
     def say(self, line, quiet=False, routine=False):
         if not routine:    # something new from the user ends a routine that still runs
@@ -2683,6 +2688,10 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats):
             return self.stop()
         if self.about_floats(line):    # also while he plays or works
             return
+        if self.tour and not quiet:    # something new: he stops reading from the card
+            self.tour[1].point(None)
+            self.tour = None
+            self.ears.tell(do="hush")
         self.ball_steps_back()
         self.float_it = None, 0.0    # something else came in between
         if self.voice:
@@ -2709,6 +2718,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats):
             return
         if self.about_himself(line):
             return
+        self.skin_at = 0.0
         topic = tellme.wants(line)
         if topic and not people.mentioned(line):
             self.stop(quiet=True)
@@ -2974,8 +2984,8 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats):
             if did:
                 self.note(did)
             return self.answer_now(said)
-        if cmd or skydive.WORK.match(t) or sight.question(line) and len(t.split()) > 4:    # not for every word he says to somebody else
-            self.tell(f"I'm in the middle of {self.game_name}. Say stop if you want me to do something else.")
+        if self.typed or cmd or tellme.wants(line) or skydive.WORK.match(t) or sight.question(line) and len(t.split()) > 4:    # not for every word he says to somebody else
+            self.tell(f"I'm in the middle of {self.game_name}. Say stop, and then ask me again.")
 
     # ---- Skydive mode
     def toggle_dive(self):
@@ -3245,7 +3255,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats):
     # ---- his look and his small sounds
     def about_himself(self, line):
         """True if this was about one of those, and is done."""
-        look, small = skin.wants(line), sounds.wants(line)
+        look, small = skin.wants(line, self.overdrive, time.time() - self.skin_at < 180), sounds.wants(line)
         if look:
             self.set_overdrive(look == "on")
             self.answer_now("Overdrive." if self.overdrive else "Back to normal.")
@@ -3261,7 +3271,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats):
             return
         core = next((p for p in self.panels if p.kind == "core" and not p.floating and p.isVisible()), None)
         old = self.grab() if self.seen and self.isVisible() and not self.isMinimized() else None
-        self.overdrive, self.backdrop = on, None
+        self.overdrive, self.backdrop, self.skin_at = on, None, time.time()
         skin.wear(sys.modules[__name__], on)
         if self.ball_card:
             self.ball_card.back = None
@@ -3291,6 +3301,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats):
         task.check()
         if not got:
             task.trail.append(("looked", why))
+            task.no_look = True    # it's about the world, not about the screen
             raise hands.AskModel
         task.trail.append(("looked", f"card from Wikipedia: {got['title']}"))
         task.topic = got

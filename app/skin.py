@@ -22,9 +22,15 @@ OVERDRIVE = {"accents": ["#ff9a2e", "#ff5a36", "#ffd24d", "#ff3d6e", "#ff4fa3", 
              "sky": ("#140609", "#6b1f12", "#4a0f2a", "#5a2a08"), "frame": ((66, 22, 18, 205), (28, 8, 14, 218))}
 
 
-def wants(line):
-    """"on", "off" or ""."""
-    t = actions.plain(line).strip(" ?!.")
+HEARD = re.compile(r"turn ?over,? ?drive,?(?: mode)?(?: over| off| of)?")    # what Whisper makes of "turn overdrive off"
+IT = re.compile(r"(?:turn|switch|shut) (?:it|this|that)(?: back)? off(?: again)?|(?:stop|end|exit|disable|undo|deactivate|cancel) (?:it|this|that)|(?:turn|switch|change|put|go)(?: it)? back(?: again)?")
+
+
+def wants(line, now=False, just=False):
+    """"on", "off" or "". now: is it on? just: was that the last thing he asked for, so that "turn it off" means this?"""
+    t = re.sub(r"^(?:(?:sorry|wait|oh|i said|i meant|i mean|not that)\b[, ]*)+", "", actions.plain(line)).strip(" ?!.")
+    if now and (HEARD.fullmatch(t) or just and IT.fullmatch(t)):
+        return "off"
     return "off" if OFF.fullmatch(t) else "on" if ON.fullmatch(t) else ""
 
 

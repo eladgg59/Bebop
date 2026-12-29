@@ -319,6 +319,7 @@ class Task:
         self.diving = None    # the Skydive worker while he works live
         self.go_on = threading.Event()    # The user said "done" instead of clicking
         self.clicked = False    # did he, so the model needs a new picture
+        self.no_look = False    # True for a question about the world, so he doesn't talk about the screen
         self.may_message = True    # run() works it out from the user's own words
         self.think = brains.DATA["think"] == "on"    # does Haiku think first. run() works it out from the user's words
         self.used = ""    # the model that answered last
@@ -450,7 +451,7 @@ class Task:
             if actions.chatter(self.words, before):    # "Yeah, well, that's it" once started a search in Steam
                 self.tools = False
         last, repeats, done, stuck = None, 0, {}, 0
-        peek = self.see(messages, history) if sight.wanted(history, bool(notes and people.mentioned(self.words.casefold()))) else None
+        peek = self.see(messages, history) if not self.no_look and sight.wanted(history, bool(notes and people.mentioned(self.words.casefold()))) else None
         more, further = bool(peek) and sight.more(history), False
         self.asking = bool(peek) and sight.question(self.words) and not self.may_message
         for _ in range(MAX_STEPS):
