@@ -1,0 +1,3 @@
+5
+- Bebop can update himself: he looks for a new version when he starts, and asks first.
+- The monthly limit for Claude is now in "my settings.txt".

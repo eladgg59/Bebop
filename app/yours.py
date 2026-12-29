@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 FILE = Path(__file__).parent / "my settings.txt"
-START = {"name": "", "pronouns": "they", "headset": "", "server": "http://127.0.0.1:1234", "country": "us"}
+START = {"name": "", "pronouns": "they", "headset": "", "server": "http://127.0.0.1:1234", "country": "us", "monthly": "20", "updates": "ask"}
 TEXT = """# Bebop's settings. Change what you like, save, and restart Bebop.
 
 # What Bebop calls you.
@@ -26,6 +26,12 @@ server = {server}
 
 # Your country in two letters, used to look up songs.
 country = {country}
+
+# How many shekels a month Claude may cost. 20 is about 6 dollars.
+monthly = {monthly}
+
+# ask: he looks on GitHub for a new version at every start, and asks before he installs it. off: he never looks.
+updates = {updates}
 """
 
 
@@ -41,13 +47,14 @@ def load():
     got["name"] = re.sub(r"[^\w' -]", "", got["name"]).strip()[:30]
     got["country"] = got["country"].lower() if re.fullmatch(r"[A-Za-z]{2}", got["country"]) else START["country"]
     got["server"] = got["server"].rstrip("/").removesuffix("/v1") if re.match(r"https?://", got["server"]) else START["server"]
+    got["monthly"] = got["monthly"] if re.fullmatch(r"\d{1,5}(?:\.\d+)?", got["monthly"]) else START["monthly"]
     return got
 
 
 SET = load()
 NAME = SET["name"] or "friend"
 HEADSET = SET["headset"].lower()
-SERVER, COUNTRY = SET["server"], SET["country"]
+SERVER, COUNTRY, MONTHLY = SET["server"], SET["country"], float(SET["monthly"])
 APP = "Bionic" if SERVER.endswith(":1235") else "LM Studio"
 PROGRAM = r"%LOCALAPPDATA%\Programs\bionic\bionic.exe" if APP == "Bionic" else r"%LOCALAPPDATA%\Programs\LM Studio\LM Studio.exe"
 

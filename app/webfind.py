@@ -36,7 +36,7 @@ def same_name(a, b):
 
 
 def about_it(topic, result):
-    """Does this result have every word of the topic in it, also spelled a bit differently? A search always finds something."""
+    """Does this result have every word of the topic in it, also spelled a bit differently ("Gomes" and "Gomez")? A search always finds something."""
     text = set(words(result["title"] + " " + urllib.parse.unquote(result["url"]) + " " + result["text"]))
     return all(w in text or w.rstrip("s") in text or any(abs(len(w) - len(x)) < 3 and tellme.near(w, x) for x in text) for w in words(topic))
 

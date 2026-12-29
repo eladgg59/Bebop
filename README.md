@@ -48,7 +48,7 @@ Simple commands such as "open YouTube", "set a timer for 5 minutes" or "volume u
 | Gemini 3.8 Flash | [Google AI Studio](https://aistudio.google.com/apikey) | Free plan |
 | Gemma 4 26B, only for reading files | [Cloudflare Workers AI](https://dash.cloudflare.com/?to=/:account/ai/workers-ai), **Use REST API** | Free plan |
 
-One key is enough. A Claude subscription is not the same as API credit. To change the monthly limit, edit `MONTH_ILS` in `app\brains.py`.
+One key is enough. A Claude subscription is not the same as API credit. You can change the monthly limit in `app\my settings.txt`.
 
 > A key is like a password. Paste it only into Bebop, never into a chat or a GitHub issue.
 
@@ -98,11 +98,23 @@ He plays Bloons TD 6, Game Dev Tycoon, Plague Inc, and chess against the bots on
 | The text of a file you ask about | Cloudflare, if you added the Gemma key. Claude, only after you say yes. Otherwise it stays on your PC |
 | Searches, songs, weather and news | The site that answers, such as YouTube, Apple, Open-Meteo, Google News or Wikipedia |
 | The topic of "tell me about X" when Wikipedia has no page for it | Wikidata, and Keenable, a free web search. Keenable may use searched words for training, so don't ask about private people |
+| A look for a new version, at every start | GitHub. Nothing about you is sent. Turn it off with `updates = off` |
 | Your microphone, webcam and clipboard | Nowhere. They stay on your PC |
 
 On Gemini's free plan, Google may use what you send to improve its products.
 
 Keys and passwords are saved locked to your Windows account. Your chats and logs are saved as plain text in the `app` folder. **Don't share a copy of the folder after you've used it.** Share the GitHub page instead.
+
+## Updates
+
+Each time you open `start Bebop.bat`, he looks on this page for a new version. If there is one, he shows what's new and asks: **Y** installs it, **N** asks again next time, **S** skips that version.
+
+- Your settings, keys, chats and layout stay.
+- If you changed his character texts, a game guide or a sound, he keeps yours and puts the new one beside it.
+- If an update fails, he puts the old version back.
+- Changes you made in the `.py` files are replaced.
+
+If your copy has no `update.py`, download the zip once more to get this.
 
 ## Settings
 
@@ -114,6 +126,8 @@ Open `app\my settings.txt`, change it, save, and restart Bebop.
 | `headset` | Part of your headset's name. He then uses it, and you can talk over him |
 | `server` | Where the local model answers. LM Studio uses port 1234 |
 | `country` | Two letters, for looking up songs |
+| `monthly` | How many shekels a month Claude may cost |
+| `updates` | `ask` or `off` |
 
 ## Extras, only if you want them
 

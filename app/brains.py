@@ -24,7 +24,7 @@ import actions
 HERE = Path(__file__).parent
 FILE = HERE / "models.json"
 WIN = sys.platform == "win32"
-MONTH_ILS = 20.0    # The user's limit for paid models in one month
+MONTH_ILS = yours.MONTHLY    # The user's limit for paid models in one month
 ILS = 3.4    # shekels for one dollar, a bit above the 3.305 of 26 December 2026, so the limit is not passed by a change in the rate
 
 BRAINS = {
