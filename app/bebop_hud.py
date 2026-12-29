@@ -3440,7 +3440,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
                 self.answer_now("Here's the card.")
                 return True
             more = webfind.follow(line, topic["title"])
-            if more:
+            if more and not people.mentioned(line):    # a friend's name never goes online
                 self.stop(quiet=True)
                 self.begin(line, lambda task: self.find_more(task, topic, *more))
                 return True

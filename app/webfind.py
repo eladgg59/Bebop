@@ -32,7 +32,22 @@ HOW_RULES = RULES.replace("at most 45 words, only about what was asked for", "at
 HOW = re.compile(r"(?:(?:tell|show|teach) me |explain(?: to me)? |do you know )?((?:how (?:to|do i|do you|do we|can i|can you|can we|should i)|where (?:to|do i|do you|can i)|(?:what(?:'s| is| are) )?the best (?:way|place|thing)s? to) (.+ (?:in|on|for) .+)|what(?:'s| is| are) the best (.+ (?:in|for|on) .+))")
 PRICE = re.compile(r"(?:how much (?:is|are|does|do|would)|what(?:'s| is| are) the price of|the price of) (.+?)(?: cost| go for| costs)?")
 NO_PRICE = re.compile(r"^\d|\b(?:left|dollars?|euros?|shekels?|nis|usd|percent|ram|memory|space|storage|time|battery|sale)\b|[+*/=%]")    # sums, and what is free on his PC
-OFF = re.compile(r"(?:search|look|google|check|find)(?: up| for| the web for| online for| google for)* (.+?)(?: up)?,? (?:off(?: the)? ?-?screen|in the background|without opening .+|and (?:tell me|give me|sum|put it on a card|make a card).*)|(?:do (?:a|an) )?(?:off ?-?screen|background|hidden) search (?:for|on|about) (.+)")
+OFF = re.compile(r",? ?\b(?:off(?: the)? ?-?screen|of screen|in the background|without opening (?:it|anything|google|chrome|the browser|a (?:tab|window|page)))\b,?")    # "of screen" is how it gets typed
+CARD = re.compile(r"(?:,? (?:and|then))+ (?:(?:add|put|write|show|give|tell|sum|make)\b.*\b(?:card|summary)\b.*|(?:sum|tell|show|give)\b.*)")    # what to do with what he finds: that's what happens anyway
+SEEK = re.compile(r"(?:(?:do|run|make) (?:a|an)(?: \w+)? search|search|look|google|check|find)(?: (?:up|for|on|about|(?:on )?the web|online|on google|google))*(?: (.+?))?(?: up| online| on google| on the web)?")
+PRIVATE = re.compile(r"\b(?:my|mine|our|ours|e?-?mails?|messages?|files?|folders?|calendar|chats?|friends?)\b")    # never searched on the web
+ONTO = re.compile(r"(?:add|put|write) (.+?) (?:to|on|onto|in) (?:the|that|this|my) card")
+
+
+def off_screen(t):
+    """What to search for if he said to do it off screen or to put it on a card, "" for "search off screen" alone, None if it isn't that."""
+    rest = CARD.sub("", OFF.sub(" ", t))
+    if not OFF.search(t) and not (CARD.search(t) and re.match(r"search|google|look (?:up|for|on)|look \S.* up\b", t)):
+        return None
+    m = SEEK.fullmatch(" ".join(rest.split()))
+    return None if not m else (m[1] or "").strip(" ,")
+
+
 NO_HOW = re.compile(r"\b(?:say|spell|pronounce|translate|write|draw|code|python|java|javascript|html|excel|english|hebrew|diagram|chart|tablet|volume|music|songs?|videos?|youtube)\b")    # the model knows these, or something in him does it
 
 
@@ -41,10 +56,9 @@ def asks(line):
     t = actions.plain(line).strip(" ?!.")
     if len(line) > 160 or actions.not_english(line):
         return ""
-    m = OFF.fullmatch(t)    # "search for ... off screen": whatever it is, he asked for it
-    if m:
-        about = (m[1] or m[2]).strip(" ,")
-        return "" if re.fullmatch(r"(?:it|that|this|them|him|her)", about) else about
+    about = off_screen(t)    # "search for ... off screen": whatever it is, he asked for it
+    if about is not None:
+        return "" if re.fullmatch(r"(?:it|that|this|them|him|her|)", about) or PRIVATE.search(about) else about
     m = PRICE.fullmatch(t)
     if m:
         return "" if tellme.OWN.search(m[1]) or NO_PRICE.search(m[1]) else t
@@ -80,6 +94,15 @@ def follow(line, title):
     t = actions.plain(line).strip(" ?!.")
     if not t or len(t) > 140 or actions.not_english(line) or words(t) == words(title):
         return None
+    onto, about = ONTO.fullmatch(t), off_screen(t)
+    if onto and re.fullmatch(r"(?:(?:a|an|the|some) )?(?:(?:short|quick|small|little|ai|web|google) )*(?:summary|info|more|more info)(?: (?:from|of) .+)?", onto[1]):
+        return "more" if "more" in onto[1] else "short", ""
+    if onto or about is not None:
+        t = onto[1] if onto else about or "search"
+        if not (onto or about) or re.fullmatch(IT, t) and not onto or names_it(t, title):    # "search it off screen"
+            t = "search"
+        elif not onto and not ASK.fullmatch(t) and not WHAT_OF.fullmatch(t):
+            return None    # something else to search for
     m = MORE.fullmatch(t)
     if m:
         what = re.sub(r"\b(?:please|topic|subject|card)\b", "", m["what"] or m["what2"] or "").strip()
