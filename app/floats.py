@@ -26,7 +26,7 @@ NAMES = {
     "notes": (r"notes?|notepad notes", ""),
     "commands": (r"(?:quick )?commands|(?:quick|shortcut) buttons|short ?cuts?", "buttons"),
     "music": (r"music (?:controls?|buttons)|volume buttons", "music|music player"),
-    "brain": (r"models?(?: usage| limits?)?|(?:requests|questions)(?: left| today)?|(?:haiku|gemini)(?:'s)? (?:usage|limit|requests)", "brain|haiku|gemini"),
+    "brain": (r"models?(?: usage| limits?)?|(?:requests|questions)(?: left| today)?|(?:haiku|gemini|helium|hydrogen)(?:'s)? (?:usage|limit|requests)", "brain|haiku|gemini|helium|hydrogen"),
     "activity": (r"activity|what (?:you|he|bebop) (?:did|have done|has done|'ve done)|what you(?:'ve| have) done", ""),
     "network": (r"(?:internet|network|wi-?fi|download|upload)(?: and upload)? speeds?|network(?: usage)?|internet usage", "internet|wi-?fi"),
     "drives": (r"drives?|disks?|hard drives?|(?:disk|drive|storage|free) space|storage|space left", ""),

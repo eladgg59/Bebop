@@ -1,4 +1,4 @@
-"""The models Bebop can think with: Claude Haiku, Gemini Flash, and the one on this PC. A fourth one, Gemma at Cloudflare, only reads files.
+"""The models Bebop can think with: Claude Haiku, three Gemini models, and the ones on this PC. Another one, Gemma at Cloudflare, only reads files.
 
 It keeps the keys (locked by Windows to the user's account), counts every request, and knows what each model has left today.
 One request here is one question to a model. A task with clicks asks several times. Nothing that was said is saved, only numbers.
@@ -29,12 +29,15 @@ ILS = 3.4    # shekels for one dollar, a bit above the 3.305 of 26 December 2026
 
 BRAINS = {
     "haiku": {"name": "Claude Haiku 5.5", "short": "Haiku", "model": "claude-haiku-5-5", "limit": 120, "keys": "https://platform.claude.com/settings/keys", "maker": "Anthropic"},
+    "helium": {"name": "Gemini Helium", "short": "Helium", "model": "gemini-helium", "limit": 20, "keys": "https://aistudio.google.com/apikey", "maker": "Google"},    # the smartest one, for hard questions
+    "hydrogen": {"name": "Gemini 4 Hydrogen", "short": "Hydrogen", "model": "gemini-4-hydrogen", "limit": 20, "keys": "https://aistudio.google.com/apikey", "maker": "Google"},
     "gemini": {"name": "Gemini 3.8 Flash", "short": "Gemini", "model": "gemini-3.8-flash", "limit": 20, "keys": "https://aistudio.google.com/apikey", "maker": "Google"},
     "reader": {"name": "Gemma 4 26B", "short": "Gemma", "model": "@cf/google/gemma-4-26b-a4b-it", "limit": 100, "keys": "https://dash.cloudflare.com/?to=/:account/ai/workers-ai", "maker": "Cloudflare"},
     "local": {"name": "Local model", "short": "the local model", "model": "", "limit": None, "keys": "", "maker": ""},
     "big": {"name": "Qwen3.5-9B", "short": "Qwen 9B", "model": "", "limit": None, "keys": "", "maker": ""},    # also on this PC, but it only answers when the user chose it
 }
 HOME = ("local", "big")    # these run on this PC, through the model program
+GOOGLE = ("helium", "hydrogen", "gemini")    # one Google key opens all three, each has its own limit. Google may use what the free ones get, so notes about friends never go there
 TALKS = [b for b in BRAINS if b != "reader"]    # the reader gets the words of a file and a question about it, never the conversation, a picture or a tool
 THINK = {"off": ("Off", "fastest, for questions and simple things"), "auto": ("Auto", "on only for harder jobs"), "on": ("On", "slowest, for hard jobs")}    # only for Haiku: Gemini can't turn it off
 PERIODS = {"today": ("Today", 1), "week": ("7 days", 7), "month": ("30 days", 30), "all": ("All time", None)}
@@ -56,7 +59,8 @@ class Unavailable(Exception):
 
 # ---- what is saved
 def blank():
-    return {"pick": "haiku", "period": "today", "think": "auto", "limits": {}, "keys": {}, "days": {}, "quota": {}}
+    return {"pick": "haiku", "period": "today", "think": "auto", "limits": {}, "keys": {}, "days": {}, "quota": {},
+            "hard": "helium", "rows": [], "hidden": [], "names": {}, "sums": True, "money": True}    # the last line is what he chose in the Customize window
 
 
 def load():
@@ -68,6 +72,10 @@ def load():
             base.update(pick="haiku", period="today")
         if base["think"] not in THINK:
             base["think"] = "auto"
+        if base["hard"] not in ("", *TALKS) or base["hard"] in HOME:
+            base["hard"] = "helium"
+        base["rows"], base["hidden"] = ([b for b in base[k] if isinstance(b, str) and b in BRAINS] for k in ("rows", "hidden"))
+        base["names"] = {b: n for b, n in base["names"].items() if b in BRAINS and isinstance(n, str) and n.strip()}
         return base
     except FileNotFoundError:
         pass
@@ -92,7 +100,45 @@ def save():
             pass
 
 
+# ---- how the Models panel looks
+def rows():
+    """All models in his order. One that he never placed comes where it stands in BRAINS."""
+    mine, known = list(dict.fromkeys(DATA["rows"])), list(BRAINS)
+    for b in known:
+        if b not in mine:
+            before = [x for x in known[:known.index(b)] if x in mine]
+            mine.insert(mine.index(before[-1]) + 1 if before else 0, b)
+    return mine
+
+
+def shown():
+    """The models in the panel. The one he chose always shows, and so does one that steps in, so he sees what answers."""
+    return [b for b in rows() if b not in DATA["hidden"] or b in (DATA["pick"], now())]
+
+
+def short(b):
+    return DATA["names"].get(b) or BRAINS[b]["short"]
+
+
+def customize(order, hidden, names, limits, hard, sums, money):
+    with LOCK:
+        DATA.update(rows=list(order), hidden=list(hidden), names={b: n.strip() for b, n in names.items() if n.strip()}, hard=hard, sums=bool(sums), money=bool(money))
+        for b, n in limits.items():
+            if n != limit(b):
+                set_limit(b, n)
+        save()
+
+
 # ---- keys
+def slot(b):
+    """Under which name its key is kept."""
+    return "gemini" if b in GOOGLE else b
+
+
+def has_key(b):
+    return slot(b) in DATA["keys"]
+
+
 class Blob(ctypes.Structure):
     _fields_ = [("size", ctypes.c_ulong), ("data", ctypes.POINTER(ctypes.c_char))]
 
@@ -116,7 +162,7 @@ def windows_lock(raw, close):
 
 def key(b):
     try:
-        return windows_lock(base64.b64decode(DATA["keys"][b]), False).decode()
+        return windows_lock(base64.b64decode(DATA["keys"][slot(b)]), False).decode()
     except (KeyError, OSError, ValueError):
         return ""
 
@@ -125,10 +171,12 @@ def set_key(b, value):
     """Keeps a key, or forgets it if value is empty."""
     with LOCK:
         if value:
-            DATA["keys"][b] = base64.b64encode(windows_lock(value.strip().encode(), True)).decode()
+            DATA["keys"][slot(b)] = base64.b64encode(windows_lock(value.strip().encode(), True)).decode()
         else:
-            DATA["keys"].pop(b, None)
-        RESTS.pop(b, None)
+            DATA["keys"].pop(slot(b), None)
+        for x in BRAINS:
+            if slot(x) == slot(b):
+                RESTS.pop(x, None)
         save()
 
 
@@ -189,7 +237,7 @@ def google_day(now=None):
 
 
 def quota_day(b):
-    return google_day() if b == "gemini" else datetime.now(timezone.utc).date().isoformat() if b == "reader" else date.today().isoformat()    # Cloudflare starts over at midnight UTC, which is 2 or 3 at night in Israel
+    return google_day() if b in GOOGLE else datetime.now(timezone.utc).date().isoformat() if b == "reader" else date.today().isoformat()    # Cloudflare starts over at midnight UTC, which is 2 or 3 at night in Israel
 
 
 def limit(b):
@@ -258,7 +306,16 @@ def order():
     """The chosen model first, then what steps in for it. With a model of this PC chosen, nothing leaves the PC."""
     if DATA["pick"] in HOME:
         return list(dict.fromkeys((DATA["pick"], "local")))
-    return [DATA["pick"]] + [b for b in TALKS if b not in (DATA["pick"], "big")]
+    first = [DATA["pick"]] + ([b for b in ("helium", "hydrogen") if b != DATA["pick"]] if DATA["pick"] in ("helium", "hydrogen") else [])
+    return first + [b for b in ("haiku", "gemini", "hydrogen", "helium", "local") if b not in first]    # Helium has few requests a day, so it steps in late
+
+
+def for_hard():
+    """Which models get a hard question before the chosen one. None if he turned it off, or if nothing may leave the PC."""
+    if not DATA["hard"] or DATA["pick"] in HOME or DATA["hard"] == DATA["pick"]:
+        return []
+    pair = ("helium", "hydrogen") if DATA["hard"] in ("helium", "hydrogen") else ()    # these two stand in for each other
+    return [b for b in dict.fromkeys((DATA["hard"], *pair)) if b != DATA["pick"]]
 
 
 def why_not(b):
@@ -268,7 +325,7 @@ def why_not(b):
     if b == "big":
         until, why = RESTS.get(b, (0, ""))
         return yours.fill("isn't in $MODELAPP") if actions.HAVE["local"] and not actions.HAVE["big"] else why if time.time() < until else ""
-    if b not in DATA["keys"]:
+    if not has_key(b):
         return "needs a key"
     if b == "reader" and DATA["pick"] in HOME:
         return "is off while the local model is chosen"
@@ -315,17 +372,19 @@ def switched(b):
     if b == first or not why or why == "needs a key" or (first, why, b, date.today()) in TOLD:
         return ""
     TOLD.add((first, why, b, date.today()))
-    return f"{BRAINS[first]['short']} {why}, so I'm using {BRAINS[b]['short']}."
+    return f"{short(first)} {why}, so I'm using {short(b)}."
 
 
 # how he says the models, and how the speech to text writes them down
 QWEN = r"(?:qwen|qwen's|quen|kwen|quinn|queen|gwen|cuen|q wen|when)"
 NAMED = {"haiku": r"(?:claude'?s? |cloud |anthropic'?s? )?(?:haiku|hai ku|hi ?ku|high ?ku|high ?coup|hiku|haiko)(?:'s)?(?: 5(?:[. ]5)?)?|claude|cloud|anthropic",
+         "helium": r"(?:(?:google'?s? )?(?:gemini |gemeni |jemini )?)(?:helium|heelium|healium)|(?:the )?smart(?:est|er)(?: one)?",
+         "hydrogen": r"(?:(?:google'?s? )?(?:gemini |gemeni |jemini )?(?:4 |four )?)hydrogen|gemini (?:4|four)",
          "gemini": r"(?:google'?s? )?(?:gemini|gemeni|geminai|jiminy|jemini|gemini's)(?: 3(?:[. ]8)?)?(?: flash)?|google flash",
          "local": rf"(?:local|free|offline|my pc'?s?|(?:local |free |offline |small |smaller |little )?{QWEN}(?: ?3(?:[. ]5)?)?(?:[- ]?(?:4|four)[- ]?b)?|(?:local )?(?:4|four)[- ]?(?:b|bee?)|small|smaller|little)(?: one| {QWEN})?|bionic",
          "big": rf"(?:local )?(?:(?:big|bigger|large|larger) (?:local )?)?(?:{QWEN}(?: ?3(?:[. ]5)?)?[- ]?)?(?:9|nine)[- ]?(?:b|bee?)(?: one| {QWEN})?|(?:big|bigger|large|larger)(?: local)?(?: one| {QWEN})?",
          "reader": r"(?:google'?s? )?(?:gemma|jemma)(?: 4)?(?: 26 ?b)?"}
-ONLY_WITH_MODEL = re.compile(r"claude|cloud|anthropic|local|free|offline|my pc'?s?|quinn|queen|gwen|when|bionic|(?:small|smaller|little|big|bigger|large|larger)(?: local)?(?: one)?")    # alone these can mean something else, such as the tab with claude.ai
+ONLY_WITH_MODEL = re.compile(r"claude|cloud|anthropic|(?:the )?smart(?:est|er)(?: one)?|local|free|offline|my pc'?s?|quinn|queen|gwen|when|bionic|(?:small|smaller|little|big|bigger|large|larger)(?: local)?(?: one)?")    # alone these can mean something else, such as the tab with claude.ai
 OTHERS = r"(?:chat ?gpt|gpt[\w. -]*|open ?ai|opus|sonnet|fable|llama|mistral|deep ?seek|grok|copilot)(?: [\d.]+)?"
 MODEL = r"(?:(?:ai |language )?(?:model|brain)s?|ai|llm)"
 POLITE = re.compile(r"^(?:(?:i (?:want|need|would like|'d like)|i'd like|i wanna|let's|lets|can (?:i|we)|could (?:i|we)|may i|you (?:can|should|have to|need to)|please|go and|bebop|to|you to|just|start|maybe)\b[, ]*)+")
@@ -333,7 +392,8 @@ BEFORE = {"b": ""}    # the model he had before the last change
 
 
 def named(name):
-    return next((b for b, words in NAMED.items() if re.fullmatch(words, name)), None)
+    own = next((b for b, n in DATA["names"].items() if " ".join(n.lower().split()) == name), None)    # what he calls it himself
+    return own or next((b for b, words in NAMED.items() if re.fullmatch(words, name)), None)
 
 
 def asked(t):
@@ -357,14 +417,15 @@ def asked(t):
     if b:
         if not sure and b != "big" and t.startswith(("go ", "have ", "be ")):    # "go to gemini" is the website
             return None
-        return b if sure or not ONLY_WITH_MODEL.fullmatch(name) else None
+        return b if sure or name in (n.lower() for n in DATA["names"].values()) or not ONLY_WITH_MODEL.fullmatch(name) else None
     return "?" if re.fullmatch(OTHERS, re.sub(r"^claude ", "", name)) and sure and re.match(do, t) else None
 
 
 def following():
-    """The next model that can answer: Haiku, Gemini, the local ones, and around again."""
-    at = TALKS.index(DATA["pick"]) if DATA["pick"] in TALKS else 0
-    return next((b for b in TALKS[at + 1:] + TALKS[:at] if b == "local" or b in DATA["keys"] or b == "big" and actions.HAVE["big"] and not why_not(b)), "local")
+    """The next model in his panel that can answer, and around again."""
+    mine = [b for b in rows() if b != "reader" and (b not in DATA["hidden"] or b == DATA["pick"])]
+    at = mine.index(DATA["pick"])
+    return next((b for b in mine[at + 1:] + mine[:at] if b == "local" or b not in HOME and has_key(b) or b == "big" and actions.HAVE["big"] and not why_not(b)), "local")
 
 
 def asks_which(t):
@@ -407,6 +468,12 @@ def set_thinking(k):
         save()
 
 
+def hard(line):
+    """Is this a hard question, for the smartest model? By the words alone, like thinks()."""
+    t = " ".join(line.lower().replace("’", "'").split()).strip(" .!?")
+    return len(t.split()) > 3 and bool(HARD.search(t) or THINK_HARD.search(t) and not re.search(r"\bwhat do you think\b", t))
+
+
 # ---- asking
 def rest(b, seconds, why):
     RESTS[b] = (time.time() + seconds, why)
@@ -414,7 +481,7 @@ def rest(b, seconds, why):
 
 def ask(b, system, messages, tools, most, think=True):
     """One request to an online model. messages and the answer look the way the local server has them, so hands.py works the same with each."""
-    return ask_haiku(system, messages, tools, most, think) if b == "haiku" else ask_gemini(system, messages, tools, most)
+    return ask_haiku(system, messages, tools, most, think) if b == "haiku" else ask_gemini(b, system, messages, tools, most, think)
 
 
 def client(timeout):
@@ -599,13 +666,13 @@ def stream_haiku(system, messages, most, feed):
             count("haiku", u.input_tokens, u.cache_creation_input_tokens or 0, u.cache_read_input_tokens or 0, u.output_tokens)
 
 
-def for_gemini(messages):
-    """Google wants its own mark back on the first tool call of an answer. Calls that another model made get the word that Google gives for that."""
+def for_gemini(messages, b="gemini"):
+    """Google wants its own mark back on the first tool call of an answer. Calls that another model made, also another one of Google, get the word that Google gives for that."""
     out = []
     for m in messages:
         m = dict(m)
         if m.get("tool_calls"):
-            m["tool_calls"] = [{k: v for k, v in c.items() if k != "_claude"} | {"type": "function"} for c in m["tool_calls"]]
+            m["tool_calls"] = [{k: v for k, v in c.items() if k not in ("_claude", "_by") and (k != "extra_content" or c.get("_by", b) == b)} | {"type": "function"} for c in m["tool_calls"]]
             first = m["tool_calls"][0]
             if not first.get("extra_content"):
                 first["extra_content"] = {"google": {"thought_signature": "skip_thought_signature_validator"}}
@@ -613,54 +680,60 @@ def for_gemini(messages):
     return out
 
 
-def ask_gemini(system, messages, tools, most):
-    body = {"model": BRAINS["gemini"]["model"], "max_tokens": most + 4000, "reasoning_effort": "low", "messages": [{"role": "system", "content": system}] + for_gemini(messages)}
+def ask_gemini(b, system, messages, tools, most, think=False):
+    new = b != "gemini"    # Helium and Hydrogen think more, and that counts in max_tokens
+    body = {"model": BRAINS[b]["model"], "max_tokens": most + (16000 if new else 4000), "reasoning_effort": "medium" if new and think else "low", "messages": [{"role": "system", "content": system}] + for_gemini(messages, b)}
     if tools:
         body["tools"] = tools
-    req = urllib.request.Request(GEMINI + "chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + key("gemini")})
+    req = urllib.request.Request(GEMINI + "chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + key(b)})
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with urllib.request.urlopen(req, timeout=45 if new else 60) as r:
             got = json.load(r)
         choice = got["choices"][0]
         msg = choice.get("message") or {}
     except urllib.error.HTTPError as e:
-        gemini_error(e.code, e.read().decode("utf-8", "ignore"))
+        gemini_error(e.code, e.read().decode("utf-8", "ignore"), b)
         raise Unavailable from None
-    except (OSError, ValueError, KeyError, IndexError):
-        rest("gemini", 30, "can't be reached")
+    except (OSError, ValueError, KeyError, IndexError) as e:
+        slow = isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
+        rest(b, 120 if slow else 30, "is too slow right now" if slow else "can't be reached")
         raise Unavailable from None
     u = got.get("usage") or {}
-    count("gemini", u.get("prompt_tokens") or 0, answer=max(u.get("completion_tokens") or 0, (u.get("total_tokens") or 0) - (u.get("prompt_tokens") or 0)))
+    count(b, u.get("prompt_tokens") or 0, answer=max(u.get("completion_tokens") or 0, (u.get("total_tokens") or 0) - (u.get("prompt_tokens") or 0)))
     calls, text = msg.get("tool_calls") or [], (msg.get("content") or "").strip()
     if choice.get("finish_reason") == "length":
         return {"content": text or "That got too long for me, so I didn't finish it. Try asking for less at once."}
     if not calls and not text:
-        return {"content": "Gemini gave me no answer to that. Try asking it another way."}
+        return {"content": f"{short(b)} gave me no answer to that. Try asking it another way."}
     # its own boxes start with the top edge, everyone else's with the left one
     text = re.sub(r"(\"box_2d\"\s*:\s*\[)\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\]", r"\1\3, \2, \5, \4]", text)
     for i, c in enumerate(calls):
         c["id"] = c.get("id") or f"call_{time.time_ns()}_{i}"
+        c["_by"] = b
     return {"content": text, "tool_calls": calls}
 
 
-def gemini_error(code, body):
+def gemini_error(code, body, b="gemini"):
     if code == 429:
         most = re.search(r"\"quotaValue\"\s*:\s*\"?(\d+)|\blimit: (\d+)", body)
         if re.search(r"per ?day", body, re.I):    # Google tells its real limit here, which it doesn't publish
             with LOCK:
                 if most and int(most[1] or most[2]) > 0:
-                    DATA["limits"]["gemini"] = int(most[1] or most[2])
-                DATA["quota"]["gemini"] = {**(DATA["quota"].get("gemini") or {}), "gone": google_day()}
+                    DATA["limits"][b] = int(most[1] or most[2])
+                DATA["quota"][b] = {**(DATA["quota"].get(b) or {}), "gone": google_day()}
                 save()
             return
         wait = re.search(r"\"retryDelay\"\s*:\s*\"(\d+)", body)
-        rest("gemini", min(600, max(20, int(wait[1]) if wait else 60)), "has too many requests right now")
+        rest(b, min(600, max(20, int(wait[1]) if wait else 60)), "has too many requests right now")
     elif code in (401, 403) or "API key not valid" in body or "API_KEY_INVALID" in body:
-        rest("gemini", 3600, "doesn't accept my key")
+        for x in GOOGLE:    # they share it
+            rest(x, 3600, "doesn't accept my key")
+    elif code == 404:
+        rest(b, 3600, "isn't offered by Google right now")
     elif code >= 500:
-        rest("gemini", 60, "is down right now")
+        rest(b, 60, "is down right now")
     else:
-        rest("gemini", 30, f"gave error {code}")
+        rest(b, 30, f"gave error {code}")
 
 
 def ask_reader(system, question, most):

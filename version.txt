@@ -1,3 +1,4 @@
-9
-- He understands more ways to say "search it off screen and add it to the card".
-- New since version 7: ask more about a card, drag shortcut buttons, playlists by address.
+10
+- Bebop is in the Start menu and in Windows' list of installed apps. Opening him twice brings up the one that is open.
+- With a Google key, hard questions go to Gemini Helium first, also if you chose Claude. You can change that with Edit in the Models panel.
+- Edit also chooses which models the panel shows, their names, order and daily limits.

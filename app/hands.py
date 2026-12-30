@@ -215,9 +215,10 @@ TOOLS = [
     tool("remember", yours.fill("Keep a fact for later. Only when $OWNER asks you to remember something."), ["fact"], fact="string"),
     tool("add_todo", "Add something to the to-do list.", ["text"], text="string"),
     tool("save_screenshot", "Save a screenshot in Pictures."),
-    tool("switch_model", yours.fill("Change the AI model that you run on. local is the small Qwen (4B) and big is the bigger Qwen (9B), both on $OWNER's PC. Only when $OWNER asks for it."), ["model"], model=("haiku", "gemini", "local", "big")),
+    tool("switch_model", yours.fill("Change the AI model that you run on. helium is Gemini Helium, the smartest one, hydrogen is Gemini 4 Hydrogen, gemini is Gemini 3.8 Flash, local is the small Qwen (4B) and big is the bigger Qwen (9B), both on $OWNER's PC. Only when $OWNER asks for it."), ["model"], model=("haiku", "helium", "hydrogen", "gemini", "local", "big")),
     tool("power", "Lock, sleep, restart or shut down the PC.", ["action"], action=("lock", "sleep", "restart", "shut down")),
 ]
+HARD_REQUESTS = 4    # Helium has about 20 a day, so a long job with many clicks goes on with the chosen model
 CHANGES = ("type_text", "press_keys", "click", "scroll", "wait", "switch_window")    # these are followed by a new picture
 
 
@@ -324,6 +325,7 @@ class Task:
         self.no_look = False    # True for a question about the world, so he doesn't talk about the screen
         self.may_message = True    # run() works it out from the user's own words
         self.think = brains.DATA["think"] == "on"    # does Haiku think first. run() works it out from the user's words
+        self.hard = 0    # how many requests of this task may still go to the model for hard questions
         self.used = ""    # the model that answered last
         self.asked = []    # the model of every request, for last tasks.txt
         self.shown = False    # does the bar say that he's thinking
@@ -395,6 +397,7 @@ class Task:
         """On Auto, a quick try that failed gets one more, with thinking. That is a new conversation: Haiku can't start to think halfway one."""
         words = str(history[-1]["content"]) if history else ""
         self.think = brains.thinks(words, any(m["role"] == "assistant" for m in history), bool(ink.wants(words) or ink.about_last(words) and self.ui.last_card()))
+        self.hard = HARD_REQUESTS if brains.hard(words) else 0
         said = self.attempt(history)
         if self.think or self.used != "haiku":
             return said
@@ -748,23 +751,30 @@ class Task:
     def ask_model(self, messages, most=700, system=""):
         """Asks the model the user chose, and the next one if that one can't answer. A task that knows its local model already stays with it.
         system: other rules than his usual ones, for a job without tools."""
-        for b in [brains.which(self.model)] if self.model else brains.order():
+        smart = brains.for_hard() if self.hard > 0 and not system and not self.model else []
+        for b in [brains.which(self.model)] if self.model else list(dict.fromkeys(smart + brains.order())):
             if self.model:
                 break
-            why = brains.why_not(b) or ("isn't used for notes about friends" if b == "gemini" and self.private else "")
+            why = brains.why_not(b) or ("isn't used for notes about friends" if b in brains.GOOGLE and self.private else "")
             if why:
                 continue
             if b in brains.HOME:
                 self.switched(b)
                 break
-            self.switched(b)
-            if b == "haiku" and self.think and self.ui and not self.shown:
+            if b in smart:
+                self.hard -= 1
+            else:
+                self.switched(b)
+            if (b == "haiku" and self.think or b in smart) and self.ui and not self.shown:
                 self.shown = True
                 self.ui.thinking()
             start = time.time()
             try:
                 info = brains.BRAINS[b]
-                msg = brains.ask(b, system or system_text(info["name"], info["maker"]), messages[1:], TOOLS if self.tools else None, most, self.think)
+                think = self.think
+                if b == "haiku" and any("_by" in c for m in messages for c in m.get("tool_calls") or []):
+                    think = False    # another model began this job, and Haiku can't start to think halfway
+                msg = brains.ask(b, system or system_text(info["name"], info["maker"]), messages[1:], TOOLS if self.tools else None, most, think)
             except brains.Unavailable as e:
                 self.trail.append(("model", f"{b} {brains.why_not(b)} {e}".strip()))
                 self.check()
@@ -821,7 +831,7 @@ class Task:
         """A message without the marks that the online models want back."""
         if not m.get("tool_calls"):
             return m
-        return {**m, "tool_calls": [{k: v for k, v in c.items() if k not in ("_claude", "extra_content")} for c in m["tool_calls"]]}
+        return {**m, "tool_calls": [{k: v for k, v in c.items() if k not in ("_claude", "_by", "extra_content")} for c in m["tool_calls"]]}
 
     def send(self, messages, most=700):
         body = {"model": self.model, "max_tokens": most, "temperature": 0.2, "messages": messages}
@@ -2709,8 +2719,8 @@ class Task:
 
     def do_switch_model(self, model):
         if model not in brains.TALKS:
-            raise ValueError("model is haiku, gemini, local or big")
-        if self.words is not None and not re.search(r"\b(?:models?|brains?|ai|llm|haiku|claude|gemini|qwen|local|(?:9|nine|4|four)[- ]?b|switch|swap)\b", self.words, re.I):    # his own words, not something on the screen
+            raise ValueError("model is haiku, helium, hydrogen, gemini, local or big")
+        if self.words is not None and not re.search(r"\b(?:models?|brains?|ai|llm|haiku|claude|gemini|helium|hydrogen|smart(?:est|er)|qwen|local|(?:9|nine|4|four)[- ]?b|switch|swap)\b", self.words, re.I):    # his own words, not something on the screen
             raise PermissionError(yours.fill("$OWNER didn't ask for another model."))
         return self.ui.switch_model(model)
 

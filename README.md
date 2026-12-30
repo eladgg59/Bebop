@@ -45,10 +45,12 @@ Simple commands such as "open YouTube", "set a timer for 5 minutes" or "volume u
 | Model | Where to get the key | Price |
 | --- | --- | --- |
 | Claude Haiku 5.5 | [Claude keys](https://platform.claude.com/settings/keys), after adding [credit](https://platform.claude.com/settings/billing) | Paid. Bebop stops at 20 ₪ a month (about $6) |
-| Gemini 3.8 Flash | [Google AI Studio](https://aistudio.google.com/apikey) | Free plan |
+| Gemini Helium, Gemini 4 Hydrogen and Gemini 3.8 Flash | [Google AI Studio](https://aistudio.google.com/apikey). One key opens all three | Free plan with a daily limit. If billing is on in your Google project, Google charges you and Bebop's monthly limit doesn't count it |
 | Gemma 4 26B, only for reading files | [Cloudflare Workers AI](https://dash.cloudflare.com/?to=/:account/ai/workers-ai), **Use REST API** | Free plan |
 
 One key is enough. A Claude subscription is not the same as API credit. You can change the monthly limit in `app\my settings.txt`.
+
+With a Google key, hard questions go to Gemini Helium first, also when you chose Claude. Click **Edit** in the Models panel to change that, or to choose which models it shows, their names, order and daily limits.
 
 > A key is like a password. Paste it only into Bebop, never into a chat or a GitHub issue.
 
@@ -97,7 +99,7 @@ He plays Bloons TD 6, Game Dev Tycoon, Plague Inc, and chess against the bots on
 
 | What | Where it goes |
 | --- | --- |
-| Your requests, and pictures of your screen when he looks at it | Claude or Gemini, if you chose one. With the local model, nowhere |
+| Your requests, and pictures of your screen when he looks at it | Claude or Gemini, if you chose one. Hard questions go to Google first if you added its key, also when you chose Claude. With a local model chosen, nowhere |
 | What he says out loud | Microsoft's online voice |
 | The text of a file you ask about | Cloudflare, if you added the Gemma key. Claude, only after you say yes. Otherwise it stays on your PC |
 | Searches, songs, weather and news | The site that answers, such as YouTube, Apple, Open-Meteo, Google News or Wikipedia |
@@ -106,9 +108,13 @@ He plays Bloons TD 6, Game Dev Tycoon, Plague Inc, and chess against the bots on
 | A look for a new version, at every start | GitHub. Nothing about you is sent. Turn it off with `updates = off` |
 | Your microphone, webcam and clipboard | Nowhere. They stay on your PC |
 
-On Gemini's free plan, Google may use what you send to improve its products.
+On Google's free plan, Google may use what you send to improve its products.
 
 Keys and passwords are saved locked to your Windows account. Your chats and logs are saved as plain text in the `app` folder. **Don't share a copy of the folder after you've used it.** Share the GitHub page instead.
+
+## Bebop as a Windows app
+
+After his first start he is in the Start menu and under Settings > Apps > Installed apps. **Uninstall** there only takes those entries away. To remove him completely, also delete his folder.
 
 ## Updates
 

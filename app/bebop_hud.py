@@ -29,6 +29,7 @@ import airhands
 import askfiles
 import brains
 import btd6
+import modelpanel
 import deals
 import devtycoon
 import energy
@@ -56,6 +57,7 @@ import speech
 import tabletfront
 import tellme
 import webfind
+import winapp
 
 HERE = Path(__file__).parent
 SAVE = HERE / "my layout.json"
@@ -1306,12 +1308,16 @@ class Brain(Panel):
             bw = QFontMetricsF(font(13)).horizontalAdvance(label) + 24
             box = QRectF(r.right() - bw, 9, bw, 26)
             self.button(p, box, label, lambda: self.hud.period_menu(self.spot(box.bottomLeft())), px=13)
-        high = max(min(26, (r.height() + 6) / len(brains.BRAINS)), min(50, (r.height() - 50) / len(brains.BRAINS)))    # in a very small panel the models matter more than the sums below them
+            self.button(p, QRectF(box.x() - 58, 9, 52, 26), "Edit", self.hud.customize_models, px=13)
+        shown = brains.shown()
+        below = 20 * d["sums"] + 30 * d["money"]
+        high = max(min(26, (r.height() + 6) / len(shown)), min(50, (r.height() - below) / len(shown)))    # in a very small panel the models matter more than the sums below them
         two, y, active = high >= 41, r.y() + 2, brains.now()
         if active == "local" and actions.STAY["name"]:    # Skydive mode took the bigger one
             active = brains.which(actions.STAY["name"])
         asked, free = 0, 0
-        for b, info in brains.BRAINS.items():
+        smart = [b for b in brains.for_hard() if not brains.why_not(b)][:1]    # who gets the hard questions
+        for b in shown:
             n, _, _, usd = brains.total(b, period)
             asked, left, why = asked + n, brains.left(b), brains.why_not(b)
             local, on = b in brains.HOME, d["pick"] == b
@@ -1384,12 +1390,15 @@ class Brain(Panel):
                     state = "Only reads files"
                 elif b == active and state == "Ready":
                     state = "Answering now"
+                elif b in smart and state == "Ready":
+                    state = "For hard questions"
                 text(p, QRectF(r.x() + 20, row.y() + half - 2, room, half), state, 12, DIM)
             y += high
-        text(p, QRectF(r.x(), y, r.width(), 20), f"All together: {asked:,} request" + ("" if asked == 1 else "s") if r.width() > 260 else f"All: {asked:,}", 13, INK)
-        text(p, QRectF(r.x(), y, r.width(), 20), f"{free} left today" + (" + local" if r.width() > 260 else ""), 13, DIM, Qt.AlignRight | Qt.AlignVCenter)
-        y += 20
-        if y + 26 <= r.bottom() + 8:
+        if d["sums"]:
+            text(p, QRectF(r.x(), y, r.width(), 20), f"All together: {asked:,} request" + ("" if asked == 1 else "s") if r.width() > 260 else f"All: {asked:,}", 13, INK)
+            text(p, QRectF(r.x(), y, r.width(), 20), f"{free} left today" + (" + local" if r.width() > 260 else ""), 13, DIM, Qt.AlignRight | Qt.AlignVCenter)
+            y += 20
+        if d["money"] and y + 26 <= r.bottom() + 8:
             money = brains.spent()
             text(p, QRectF(r.x(), y, r.width() - 90, 20), "Spent on Haiku this month", 13, DIM)
             text(p, QRectF(r.x(), y, r.width(), 20), f"{money:.2f} of {brains.MONTH_ILS:.0f} ₪", 13, INK, Qt.AlignRight | Qt.AlignVCenter)
@@ -1906,6 +1915,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         self.cards, self.page = [], False    # the boxes of the Abilities page, and if that page is open
         self.card_kinds = abilities_page.cards(sys.modules[__name__])
         self.shortcuts_ready(sys.modules[__name__])
+        self.model_window = None
         self.log = [("Bebop", yours.fill("Hey $OWNER. Type to me, or say \"Hey Bebop\" and what you want. Ctrl+Alt+X stops me any time."))]
         self.task, self.mic_ok, self.model, self.loading = None, None, "", ""
         self.history, self.done, self.net = [], [], []
@@ -2563,7 +2573,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         if was != b or again or aloud or quiet:
             brains.pick(b)
             why = brains.why_not(b)
-            line = f"I'm on {name} now." if not why else f"I'll use {name} first, but it {why}. Until then it's {brains.BRAINS[brains.now()]['short']}."
+            line = f"I'm on {name} now." if not why else f"I'll use {name} first, but it {why}. Until then it's {brains.short(brains.now())}."
             if again or was != b and "big" in (was, b):    # the model program keeps one model loaded. Leaving the 9B also gives its memory back
                 self.load_local("big" if b == "big" and not why else "local")
                 line += " It takes up to 20 seconds to load." if b == "big" and not why else ""
@@ -2576,6 +2586,9 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         return line
 
     def brain_name(self, b):
+        return brains.DATA["names"].get(b) or self.real_name(b)
+
+    def real_name(self, b):
         """The exact name, also of the models in the model program."""
         name = actions.HAVE.get(b) or (self.model if b == "local" else "")
         return actions.ANSWERED.get(name, name) or brains.BRAINS[b]["name"]
@@ -2605,8 +2618,10 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
             p.update()
 
     def my_models(self):
-        name, more = self.brain_name, [] if brains.why_not("big") else ["big"]
-        *first, last = [name(b) for b in ("haiku", "gemini", "local", *more)]
+        name = self.brain_name
+        *first, last = [name(b) for b in brains.shown() if b not in ("reader", "local") and brains.why_not(b) not in ("needs a key", yours.fill("isn't in $MODELAPP"))] + [name("local")]
+        if not first:
+            return f"I only have {last} right now."
         return f"I can use {', '.join(first)} or {last}. I'm on {name(brains.now())} now. Say \"switch to\" and the name."
 
     def brain_menu(self, b, at):
@@ -2614,7 +2629,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         if b in brains.HOME:
             m.addAction("Use this one", lambda: self.pick_brain(b))
         else:
-            have = b in brains.DATA["keys"]
+            have = brains.has_key(b)
             if have and b != "reader":
                 m.addAction("Use this one", lambda: self.pick_brain(b))
             m.addAction("Change the key" if have else "Paste a key", lambda: self.ask_key(b))
@@ -2624,8 +2639,35 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
                 m.addAction(f"Thinking: {brains.THINK[brains.DATA['think']][0]}", lambda: self.think_menu(at))
             if have:
                 m.addSeparator()
-                m.addAction("Remove the key", lambda: self.drop_key(b))
+                m.addAction("Remove the Google key, for all Gemini models" if b in brains.GOOGLE else "Remove the key", lambda: self.drop_key(b))
+        m.addSeparator()
+        if b not in (brains.DATA["pick"], *brains.DATA["hidden"]):
+            m.addAction("Hide it here", lambda: self.hide_model(b))
+        m.addAction("Change what this panel shows", self.customize_models)
         m.exec(self.mapToGlobal(at))
+
+    def hide_model(self, b):
+        with brains.LOCK:
+            brains.DATA["hidden"] = brains.DATA["hidden"] + [b]
+            brains.save()
+        self.tell(f"I hid {self.brain_name(b)}. To bring it back, press Edit in the Models panel.")
+        self.models_changed()
+
+    def models_changed(self):
+        for p in self.all_boxes:
+            p.update()
+
+    def customize_models(self):
+        """Opens the window where he chooses what the Models panel shows."""
+        if self.isMinimized():
+            self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        if not self.model_window:
+            self.model_window = modelpanel.Editor(self, font)
+            self.model_window.finished.connect(lambda _: setattr(self, "model_window", None))
+            self.model_window.setModal(True)
+            self.model_window.show()
+        self.model_window.raise_()
+        self.model_window.activateWindow()
 
     def think_menu(self, at):
         m = self.menu()
@@ -2759,7 +2801,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
 
     def drop_key(self, b):
         brains.set_key(b, "")
-        self.tell(f"I removed the {brains.BRAINS[b]['short']} key from this PC.")
+        self.tell(f"I removed the {'Google' if b in brains.GOOGLE else brains.short(b)} key from this PC.")
 
     def ask_limit(self, b):
         n, ok = QInputDialog.getInt(self, "Daily limit", f"How many requests may {brains.BRAINS[b]['name']} get in a day?", brains.limit(b), 0, 100000)
@@ -2907,6 +2949,9 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         if other:
             self.stop(quiet=True)
             return self.answer_now(f"I don't have that one. {self.my_models()}") if other == "?" else self.pick_brain(other, aloud=True)
+        if modelpanel.wants(actions.plain(line)):
+            self.customize_models()
+            return self.answer_now("Choose what the Models panel shows, then press Save.")
         if brains.asks_which(actions.plain(line)):
             return self.answer_now(self.my_models())
         if self.task and self.task.waiting and ink.onward(line):    # "done" counts like the click he waits for
@@ -3320,7 +3365,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         except hands.NoVision:
             self.answered.emit(job, yours.fill("I need to see the screen for that, and the model in $MODELAPP can't look at pictures. Load a Qwen with vision, like Qwen3.5-9B, and ask me again."), False)
         except (OSError, KeyError, IndexError, ValueError, TypeError):
-            online = [f"{brains.BRAINS[b]['short']} {brains.why_not(b)}. " for b in brains.order() if b not in brains.HOME and b in brains.DATA["keys"] and brains.why_not(b)]
+            online = [f"{brains.short(b)} {brains.why_not(b)}. " for b in brains.order() if b not in brains.HOME and brains.has_key(b) and brains.why_not(b)]
             self.answered.emit(job, "".join(online) + yours.fill("My local brain isn't answering. Check that $MODELAPP is open with Qwen loaded and its server on. Simple commands still work without it."), False)
         except Exception as e:
             self.answered.emit(job, f"Something broke while I was doing that ({type(e).__name__}: {e}), so I stopped.", False)
@@ -4215,6 +4260,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         self.save()
 
     def closeEvent(self, e):
+        winapp.mark(int(self.winId()), False)
         self.stop(quiet=True)
         if self.friends:
             self.friends.stop()
@@ -4242,7 +4288,7 @@ def main():
     global FAMILY
     if sys.platform == "win32":    # without a name of his own, Windows shows him in the taskbar under Python's icon
         try:
-            actions.ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Bebop.Desktop")
+            actions.ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(winapp.ID)
         except (AttributeError, OSError):
             pass
     app = QApplication(sys.argv)
@@ -4258,12 +4304,17 @@ def main():
     FAMILY = ink.FAMILY = next((f for f in ("Bahnschrift", "Segoe UI", "Saira Semi Condensed") if f in have), app.font().family())
     hud = Hud()
     hud.showMaximized()
+    winapp.mark(int(hud.winId()))
     return app, hud
 
 
 if __name__ == "__main__":
+    if not winapp.first_one():    # he's open already
+        sys.exit(0)
     try:
         app, hud = main()
+        if sys.platform == "win32":
+            threading.Thread(target=winapp.register_quietly, daemon=True).start()
         code = app.exec()
     except Exception:
         import traceback
