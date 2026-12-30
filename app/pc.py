@@ -234,6 +234,7 @@ class PC:
         return self._info(hwnd) if hwnd else {"id": 0, "title": "", "app": "", "mine": False}
 
     def focus(self, hwnd):
+        self.stay()
         if self.u.IsIconic(hwnd):
             self.u.ShowWindow(hwnd, 9)
         if self.u.GetForegroundWindow() != hwnd:
@@ -280,7 +281,21 @@ class PC:
     def _key(vk, flags, scan=0):
         return INPUT(type=1, ki=KEYBDINPUT(vk, scan, flags | (1 if vk in EXTENDED else 0), 0, 0))
 
+    AT = (0, 0.0)    # the window that the keys are meant for, and since when
+
+    def stay(self, hwnd=0):
+        """From now on keys only go to this window. On 30 December the user clicked into another window while an address was being typed: it landed in a message of his and was sent. 0 ends it."""
+        self.AT = (hwnd, time.time()) if hwnd else (0, 0.0)
+
+    def still_there(self):
+        hwnd, at = self.AT
+        if hwnd and time.time() - at < 60:
+            front = self.u.GetForegroundWindow()
+            if front != hwnd and self.u.GetAncestor(front, 3) != hwnd:    # 3: a small window that belongs to it is fine
+                raise PermissionError("you went to another window, so I stopped typing.")
+
     def keys(self, combo):
+        self.still_there()
         codes = [VK[k] for k in key_list(combo)]
         try:
             self._send([self._key(c, 0) for c in codes])
@@ -291,6 +306,7 @@ class PC:
         for ch in text:
             if stopped():
                 return
+            self.still_there()
             if ch == "\n":
                 self.keys("enter")
             else:

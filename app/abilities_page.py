@@ -187,6 +187,7 @@ class Abilities:
     # ---- on the task's own thread
     def work_city(self, task, v): return A.set_city(v)
     def work_weather(self, task, v): return A.weather(*v)
+    def work_time_in(self, task, v): return A.time_in(v)
     def work_news(self, task, v): return A.news(v)
     def work_brief(self, task, _): return A.brief([t["text"] for t in list(self.todo) if not t["done"]])
     def work_volume(self, task, n): return pccare.volume(n)

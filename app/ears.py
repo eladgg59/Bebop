@@ -26,6 +26,7 @@ import time
 import urllib.request
 import uuid
 import wave
+from pathlib import Path
 
 HEADSET = yours.HEADSET    # The user's headset: used for listening and speaking whenever it's connected
 LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ears log.txt")
@@ -640,13 +641,19 @@ class Headset:
                 HEALTH.log(f"the voice's own process didn't close: {e}")
 
 
+class NoLine(Exception):
+    """No line to the voice is open, so it opens its own like before."""
+
+
 class Line:
     """The connection to the voice's server. It's opened when the user starts asking something, so it's there when the answer is.
     Opening it sends no text. If this doesn't work, the voice opens its own connection like before."""
     FAR = "https://speech.platform.bing.com/"
+    REST = 20    # seconds that a quiet line is trusted
 
     def __init__(self):
         self.loop, self.kept, self.lock, self.busy, self.said = None, None, threading.Lock(), False, False
+        self.spare, self.dialing = None, None    # (session, socket, when): a line to the voice that waits only for the words
 
     def run(self, work):
         import asyncio
@@ -688,6 +695,21 @@ class Line:
 
     async def open(self):
         try:
+            await self.get_line()
+        finally:
+            self.busy = False
+
+    async def get_line(self):
+        try:
+            if self.fit():
+                return
+            if self.lock_on():
+                import asyncio
+                self.dialing = self.dialing or asyncio.ensure_future(self.dial())
+                return await asyncio.shield(self.dialing)
+        except Exception as e:
+            self.tell(e)
+        try:    # no line: then at least the connection, like before
             share = self.share()
             if share:
                 import aiohttp
@@ -695,18 +717,119 @@ class Line:
                     async with s.get(self.FAR, ssl=self.lock_on(), allow_redirects=False) as r:
                         await r.read()    # otherwise the connection isn't kept
         except Exception as e:
-            if not self.said:
-                self.said = True
-                HEALTH.log(f"the voice's connection didn't open early: {type(e).__name__}: {e}")
+            self.tell(e)
+
+    def tell(self, e):
+        if not self.said:
+            self.said = True
+            HEALTH.log(f"the voice's connection didn't open early: {type(e).__name__}: {e}")
+
+    def fit(self):
+        """Is the spare line still good? The server hangs up on a line where nothing is said for long."""
+        return bool(self.spare) and not self.spare[1].closed and time.time() - self.spare[2] < self.REST
+
+    async def dial(self):
+        """Opens a line and says which sound is wanted. That's what edge_tts does as well, only before there are words."""
+        import aiohttp
+        from edge_tts import communicate as c
+        old, self.spare, session = self.spare, None, None
+        try:
+            if old:
+                import asyncio
+                asyncio.ensure_future(self.hang_up(old))    # nobody waits for that
+            session = aiohttp.ClientSession(trust_env=True, timeout=aiohttp.ClientTimeout(total=None, sock_connect=5), **self.share())
+            socket = await session.ws_connect(f"{c.WSS_URL}&ConnectionId={c.connect_id()}&Sec-MS-GEC={c.DRM.generate_sec_ms_gec()}&Sec-MS-GEC-Version={c.SEC_MS_GEC_VERSION}",
+                                              compress=15, headers=c.DRM.headers_with_muid(c.WSS_HEADERS), ssl=self.lock_on())
+            await socket.send_str(f"X-Timestamp:{c.date_to_string()}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n"
+                                  '{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}\r\n')
+            self.spare = session, socket, time.time()
+        except Exception:
+            if session:
+                await session.close()
+            raise
         finally:
-            self.busy = False
+            self.dialing = None
+
+    @staticmethod
+    async def hang_up(line):
+        for one in (line[1], line[0]):
+            try:
+                await one.close()
+            except Exception:
+                pass
+
+    async def say(self, text, voice, rate):
+        """The sound of these words, piece by piece, over the line that waits already. Raises NoLine if there is none or if it's dead, and then nothing came yet."""
+        import asyncio
+        if self.dialing:
+            try:
+                await asyncio.wait_for(asyncio.shield(self.dialing), 3)    # nearly there: quicker than a new one
+            except Exception:
+                pass
+        line, self.spare = (self.spare if self.fit() else None), None
+        if not line:
+            raise NoLine
+        came = done = False
+        try:
+            from edge_tts import communicate as c
+            pieces = in_pieces(text)
+            for piece, asked, part in [(p, a, x) for p in pieces for a in [c.Communicate(p, voice, rate=rate)] for x in a.texts]:
+                held, less = b"", 0 if piece == pieces[-1] else 144 * (10 if piece.rstrip("\"'”’)")[-1:] in (".", "!", "?") else 25)    # each piece ends with .8 s of silence, 24 ms in 144 bytes
+                await line[1].send_str(c.ssml_headers_plus_data(c.connect_id(), c.date_to_string(), c.mkssml(asked.tts_config, part)))
+                while True:
+                    got = await line[1].receive(timeout=20 if came else 2.5)
+                    if isinstance(got.data, bytes):
+                        size = int.from_bytes(got.data[:2], "big") + 2
+                        if b"Path:audio" in got.data[:size] and len(got.data) > size:
+                            came, held = True, held + got.data[size:]
+                            now = (len(held) - less) // 144 * 144 if less else len(held)
+                            if now > 0:
+                                yield held[:now]
+                                held = held[now:]
+                    elif isinstance(got.data, str) and got.type.name == "TEXT":
+                        if "Path:turn.end" in got.data.partition("\r\n\r\n")[0]:
+                            break
+                    else:
+                        raise ConnectionError(f"the line ended: {got.type.name}")
+            done = came
+        except Exception as e:
+            if came:
+                raise
+            raise NoLine(f"{type(e).__name__}: {e}") from e
+        finally:
+            if done and not self.spare and not self.dialing:    # good for what he says next
+                self.spare = line[0], line[1], time.time()
+            else:
+                asyncio.ensure_future(self.hang_up(line))
 
 
 LINE = Line()
 
 
+def in_pieces(text):
+    """The first words on their own, and then the rest: the server starts sooner on a short sentence, and makes the rest while that one is heard."""
+    text = text.strip()
+    if len(text) < 70:
+        return [text]
+    ends = [m.end() for m in re.finditer(r"([.!?:])[\"'”’)]*\s+(?=\S)", text) if 24 <= m.end() <= 110]
+    if not ends:    # a long first sentence
+        ends = [m.end() for m in re.finditer(r"([,;])\s+(?=\S)", text) if 30 <= m.end() <= 110]
+    if not ends or len(text) - ends[0] < 20:
+        return [text]
+    return [text[:ends[0]].strip(), text[ends[0]:].strip()]
+
+
+def whole(text, most=600):
+    """The start of a long answer, up to the end of a sentence. It used to stop in the middle of a word."""
+    if len(text) <= most:
+        return text
+    end = max(text.rfind(c, 0, most) for c in (". ", "! ", "? ", "\n"))
+    return text[:end + 1] if end > most // 3 else text[:most].rsplit(" ", 1)[0]
+
+
 class Mouth:
     """Says things out loud, one at a time."""
+    KEPT = Path(__file__).parent / "voice kept"
     SHORT = 120    # letters: answers up to this long are kept, because many of them come back
 
     def __init__(self):
@@ -714,6 +837,7 @@ class Mouth:
         self.talking, self.voices, self.worked = False, discord_voices(), False
         self.kept = {}    # the sound of short answers he already gave, such as "Paused."
         self.loud = 1.0    # how loud his voice is, set with the bar in the window. The alarm isn't his voice
+        self.warmth = []    # was the connection to the voice open already, for the log
         self.early = None    # the sound of what he says next, made while he still talks: (what, thread, [sound])
         self.private, self.saying = False, ""    # private: only the headset plays it, so the mic can't hear it
         threading.Thread(target=self.work, daemon=True).start()
@@ -791,13 +915,26 @@ class Mouth:
     def stream(self, text, turn, tag=""):
         """Says it while the voice is still being made, instead of waiting for the whole sound. Returns (voice, headset) or None if it has to go the slower way.
         Once a sound was heard it never starts over."""
-        begun, parts, over, voice = time.time(), queue.Queue(), threading.Event(), self.voices[0]
+        begun, parts, over, voice, warm = time.time(), queue.Queue(), threading.Event(), self.voices[0], self.warmth
+        warm.clear()
 
         async def get():
             coming = None
             try:
                 import edge_tts
-                coming = edge_tts.Communicate(text[:600], voice, rate="+8%", **LINE.share()).stream()
+                coming = LINE.say(whole(text), voice, "+8%")
+                try:
+                    async for data in coming:
+                        if over.is_set():
+                            return
+                        if not warm:
+                            warm.append(True)    # for the log
+                        parts.put(data)
+                    return parts.put(None)
+                except NoLine:
+                    warm.append(False)
+                share = LINE.share()
+                coming = edge_tts.Communicate(whole(text), voice, rate="+8%", **share).stream()
                 async for c in coming:
                     if over.is_set():
                         return
@@ -855,7 +992,7 @@ class Mouth:
             if not playing and (len(wait) >= 28800 or got is None and wait):    # 150 ms ahead, so it doesn't stutter
                 playing = True
                 send(event="voiced", took=round((time.time() - begun) * 1000), kept=False, headset=round((opened - begun) * 1000),
-                     first=round((first - begun) * 1000), cut=round(cut / 192))
+                     first=round((first - begun) * 1000), cut=round(cut / 192), warm=any(self.warmth))
                 self.saying, self.talking, self.private, HEALTH.talking = text, True, True, time.time()
                 if tag:
                     send(event="saying", tag=tag)
@@ -877,6 +1014,32 @@ class Mouth:
         self.kept[text] = voice, sound
         while len(self.kept) > 80:
             self.kept.pop(next(iter(self.kept)))
+        if len(text) > 70:
+            return
+        try:    # also after a restart: "Overdrive.", "Okay, I stopped."
+            self.KEPT.mkdir(exist_ok=True)
+            self.place(text).write_bytes(sound)
+            for old in sorted(self.KEPT.glob("*.mp3"), key=lambda f: f.stat().st_mtime)[:-150]:
+                old.unlink()
+        except OSError:
+            pass
+
+    def place(self, text):
+        """The file with the sound of a short answer. Its name doesn't tell the words, and another voice has other files."""
+        import hashlib
+        return self.KEPT / (hashlib.sha1(f"{self.voices[0]}|+8%|{text}".encode()).hexdigest()[:20] + ".mp3")
+
+    def known(self, text):
+        """(voice, sound) of an answer he gave before, or None."""
+        if text not in self.kept and len(text) <= 70:
+            try:
+                sound = self.place(text).read_bytes()
+                if len(sound) > 1000:
+                    self.kept[text] = self.voices[0], sound
+                    os.utime(self.place(text))    # used, so it stays longer
+            except OSError:
+                pass
+        return self.kept.get(text)
 
     def work(self):
         while True:
@@ -944,7 +1107,7 @@ class Mouth:
             early = self.was_early(text) if tag else None
             fd, path = tempfile.mkstemp(".mp3", "bebop_")
             os.close(fd)
-            start, old, live = time.time(), early or self.kept.get(text), None
+            start, old, live = time.time(), early or self.known(text), None
             if not old:
                 try:
                     live = self.stream(text, turn, tag)
@@ -1240,6 +1403,7 @@ def main():
         rest = after_wake(text)
         if rest is None and time.time() < open_until and text.strip():
             rest = text.strip(" ,.!?-")
+        called = rest is not None    # he said the name, now or a moment ago
         faint = level < SURE and guard.others > began - 2    # in a call: it could be a friend, so it needs the name
         if rest is None and not faint and guard.clear(began) and (worth_it(text) or wants_stop(text)):
             rest = text.strip(" ,.!?-")
@@ -1269,7 +1433,7 @@ def main():
             mouth.stop()
             send(event="stop")
         elif rest:
-            send(event="heard", text=rest, took=round((time.time() - start) * 1000), long=round(len(pcm) / RATE / 2, 1), on=write.on)
+            send(event="heard", text=rest, named=called, took=round((time.time() - start) * 1000), long=round(len(pcm) / RATE / 2, 1), on=write.on)
         else:
             mouth.stop()
             open_until = time.time() + FOLLOW_UP + 2

@@ -1,4 +1,9 @@
-10
-- Bebop is in the Start menu and in Windows' list of installed apps. Opening him twice brings up the one that is open.
-- With a Google key, hard questions go to Gemini Helium first, also if you chose Claude. You can change that with Edit in the Models panel.
-- Edit also chooses which models the panel shows, their names, order and daily limits.
+11
+- Fixed: Bebop could type an address into another window if you switched windows at that moment.
+- Send him a link and he reads the page. "Deep search X" searches the web without opening anything.
+- "What time is it in Sweden", "search on YouTube X" and "what does X mean on Urban Dictionary" work.
+- Quicker answers from Claude, and he waits less for a slow Gemini.
+- He stays quiet when a spoken sentence breaks off, and for two minutes after "shut up".
+- "Open X" searches Google if no program or game is called that. "Open X youtube" works too.
+- The More button works on question cards, and long spoken answers no longer stop in the middle of a word.
+- He starts talking sooner, and keeps the sound of his short answers on your PC.

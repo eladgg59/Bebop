@@ -20,7 +20,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, timedelta
+import zoneinfo
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -71,7 +72,7 @@ def save():
 
 # ---------------------------------------------------------------- understanding him
 
-POLITE = r"(?:what(?:'s| is| are)|tell me(?: about)?|give me|show me|check|read(?: me)?|how(?:'s| is)|do i have|get(?: me)?)"
+POLITE = r"(?:what(?:'?s| is| are)|tell me(?: about)?|give me|show me|check|read(?: me)?|how(?:'s| is)|do i have|get(?: me)?)"
 DAYWORD = rf"(today|tonight|tomorrow|this week|this weekend|{when.DAY}|now|right now|outside|today's|tomorrow's)"
 SECRET = re.compile(r"\b(?:pass ?words?|pass ?codes?|pin(?: code| number)?|cvv|credit card|debit card|card number|api key|secret key|seed phrase|recovery (?:code|phrase)|one[- ]time code|security code)\b|\b(?:\d[ -]?){13,19}\b|\bsk-[\w-]{12,}", re.I)
 COMMAND = r"(?:open|close|play|pause|turn|set|volume|brightness|mute|unmute|start|launch|go|put|show|search|switch|minimi[sz]e|maximi[sz]e|lock|take|skip|stop|remind|read|tell|check|add|make|resume|give|what|remember|write|scroll|press|click|maximize)"
@@ -157,6 +158,9 @@ def wants(line, now=None):
         or is_(rf"(?:do|will|should) i (?:need|take|bring)() (?:an umbrella|a jacket|a coat) ?{DAYWORD}?") or is_(rf"how (?:hot|cold|warm) is it() ?{DAYWORD}?")
     if m:
         return "weather", (m[1] or "", day_of(m[2]))
+    m = is_(r"(?:what(?:'?s| is) the (?:current |local )?time|what time is it|what time it is|(?:the )?(?:current |local )?time|how late is it)(?: right now| now| currently)? (?:in|at|over in) (?:the )?([^\d]{2,40}?)(?: right now| now| currently)?")
+    if m and not re.search(r"\b(?:game|chess|video|song|movie|call|match|round|my|your|this|that|minutes?|hours?|screen|pc)\b", m[1]):
+        return "time_in", m[1]
     if is_(r"good morning|(?:give me |read me |start |do |what's |show me )?(?:my |the |a )?(?:morning |daily )?(?:brief|briefing)|brief me|(?:how|what) does my day look(?: like)?|what's my day(?: look)? like|what do i have (?:going on )?today"):
         return "brief", None
     m = is_(rf"(?:{POLITE} )?(?:me )?(?:the |any |some |today's |latest )*(?:in the )?(?:news|headlines)(?: today)?(?: (?:about|on|for|from) (.+))?|what(?:'s| is) (?:happening|going on) in the (?:world|news)")
@@ -172,6 +176,8 @@ def wants(line, now=None):
     if m and same(m[1]) not in ("it", "that", "this", "all that", "all of that", "we talked about", "i said"):
         return "forget", m[1]
     # ---- mail and the calendar
+    if is_(r"(?:how (?:much|many)|what(?:'s| is) the (?:number|amount) of) (?:unread|new|unopened) (?:e-?mails?|mails?|meals?|males?|messages? (?:in|on) (?:my )?(?:gmail|mail|inbox))(?: (?:do i have|have i got|are there|i have|i got|did i get))?(?: (?:in|on) (?:my )?(?:gmail|inbox|mail))?(?: (?:now|right now|today|left))?"):
+        return "mail", ("list", "")
     m = is_(rf"(?:{POLITE} )?(?:me )?(?:if i have |is there )?(?:any |my |the |some |a )*(?:new |unread |latest |recent |last )*(?:e-?mails?|mails?|inbox|gmail)(?: inbox)?(?: do i have| today)?(?: from (.+))?|did (.+?) (?:e-?mail|mail) me|(?:do i have|have i got|any) (?:any )?(?:new |unread )*(?:e-?mails?|mail)(?: from (.+))?")
     if m and not is_(r"(?:e-?mail|mail|gmail|inbox)"):
         return "mail", ("read" if is_(r"read .*(?:latest|last|newest|new) .*") or is_(r"what does (?:the|my) .*") else "list", re.sub(r"^my ", "", m[1] or m[2] or m[3] or ""))
@@ -411,6 +417,33 @@ def place(name):
     return hit and {"name": hit["name"], "country": hit.get("country", ""), "lat": hit["latitude"], "lon": hit["longitude"]}
 
 
+ZONES = {"usa": "united states", "us": "united states", "america": "united states", "uk": "london", "england": "london", "scotland": "edinburgh", "nyc": "new york", "la": "los angeles", "california": "los angeles",
+         "texas": "dallas", "florida": "miami", "washington": "washington dc", "washington dc": "washington dc", "uae": "dubai", "hawaii": "honolulu", "holland": "netherlands", "korea": "seoul"}
+
+
+def time_in(name):
+    """The time somewhere else. Open-Meteo knows which time zone a place is in, and only gets its name."""
+    shown = " ".join(w if w in ("of", "the", "and") else w.upper() if w in ("usa", "us", "uk", "la", "nyc", "uae", "dc") else w.capitalize() for w in same(name).split())
+    ask = ZONES.get(same(name), name)
+    got = json.loads(get("https://geocoding-api.open-meteo.com/v1/search?" + urllib.parse.urlencode({"name": ask, "count": 10, "language": "en"}))).get("results") or []
+    known = [r for r in got if str(r.get("feature_code") or "").startswith(("PCL", "PPLC")) and same(r["name"]) == same(ask)] or [r for r in got if (r.get("population") or 0) >= 50_000]
+    if not known:
+        return f"I'm not sure where {shown} is. Give me a bigger city near it."
+    hit = known[0]
+    if not hit.get("timezone"):    # a country as wide as Russia
+        return f"{shown} has more than one time zone. Ask me about a city there."
+    try:
+        there = datetime.now(zoneinfo.ZoneInfo(hit["timezone"]))
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError):    # Windows has no list of time zones of its own
+        more = json.loads(get("https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode({"latitude": hit["latitude"], "longitude": hit["longitude"], "timezone": hit["timezone"], "current": "is_day"})))
+        there = datetime.now(timezone(timedelta(seconds=more["utc_offset_seconds"])))
+    here = datetime.now().astimezone()
+    off = round((there.utcoffset() - here.utcoffset()).total_seconds() / 60)
+    long = " and ".join(w for w in (f"{abs(off) // 60} hour{'s' * (abs(off) >= 120)}" if abs(off) >= 60 else "", f"{abs(off) % 60} minutes" if off % 60 else "") if w)
+    day = "" if there.date() == here.date() else f" {there:%A}"
+    return f"It's {there:%H:%M}{day} in {shown}, " + ("the same time as here." if not off else f"{long} {'ahead of' if off > 0 else 'behind'} you.")
+
+
 def set_city(name):
     hit = place(name)
     if not hit:
@@ -499,7 +532,7 @@ class Mail:
 
     def __exit__(self, *_):
         try:
-            self.box.logout()
+            self.box.shutdown()    # hangs up without waiting for a goodbye
         except (OSError, imaplib.IMAP4.error):
             pass
 
@@ -530,6 +563,20 @@ class Mail:
         m = email.message_from_bytes(raw)
         name, address = email.utils.parseaddr(self.words(m["From"]))
         return name or address, self.words(m["Subject"]) or "no subject"
+
+    def heads(self, uids):
+        """The same for several mails with one question to Gmail, in this order. One by one took seconds."""
+        if not uids:
+            return []
+        _, got = self.box.uid("FETCH", b",".join(uids), "(UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+        rows = {}
+        for i, p in enumerate(got or []):
+            uid = isinstance(p, tuple) and (re.search(rb"UID (\d+)", p[0]) or i + 1 < len(got) and isinstance(got[i + 1], bytes) and re.search(rb"UID (\d+)", got[i + 1]))
+            if uid:
+                m = email.message_from_bytes(p[1])
+                name, address = email.utils.parseaddr(self.words(m["From"]))
+                rows[uid[1]] = name or address, self.words(m["Subject"]) or "no subject"
+        return [rows[u] if u in rows else self.head(u) for u in uids]
 
     def text(self, uid):
         _, got = self.box.uid("FETCH", uid, "(BODY.PEEK[]<0.200000>)")
@@ -582,7 +629,7 @@ def mail(person="", most=5):
         return NO_MAIL, NO_MAIL
     with Mail() as m:
         found = m.search(person=person)
-        rows = [m.head(u) for u in found[:3 if person else most]]
+        rows = m.heads(found[:3 if person else most])
     if not rows:
         none = f"I found no mail from {person}." if person else "No unread mail."
         return none, none

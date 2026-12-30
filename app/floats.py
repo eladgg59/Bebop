@@ -504,6 +504,7 @@ class Floats:
             self.setWindowState(big)
         self.raise_()
         self.activateWindow()
+        self.him_at = time.time()    # "full screen" right after this means him
         x, y, w, h = pc.PC().seen(int(self.winId())) if actions.WIN else self.frameGeometry().getRect()
         a, b, c, d = to["area"]
         there = a <= x + w / 2 < a + c and b <= y + h / 2 < b + d

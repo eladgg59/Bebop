@@ -32,20 +32,28 @@ def order(words):
     return bool(ORDER.match(t)) and not re.match(r"(?:play (?:dead|dumb)|stop (?:it|lying|being)|go (?:away|to hell)|get (?:it|a life|lost)|call me|tell)\b", t)
 
 
+YES = re.compile(r"(?:(?:yes|yeah|yep|yup|sure|ok|okay|please|do it|do that|go ahead|go for it|bro)[,.! ]*)+", re.I)
+
+
 def did(trail):
     """What was really done, as the answers of the tools."""
     return [str(said) for name, said in trail if name not in LOOKS]
 
 
+def owns_up(answer):
+    """Does he say himself that it didn't work? Only outside of questions: "Sent it again. You love that, don't you?" is no confession."""
+    return bool(OWNS_UP.search(re.sub(r"[^.!?]*\?", " ", answer)))
+
+
 def hollow(words, answer, trail):
     """True if he says that he did what the user asked for, but nothing ran."""
-    return not did(trail) and order(words) and (not answer or bool(SAYS.search(answer)) and not OWNS_UP.search(answer))
+    return not did(trail) and (order(words) or bool(YES.fullmatch(str(words or "").split("\n\n(")[0].strip())) and bool(re.match(rf"{START}{DOES}(?:e?ing)\b", answer or "", re.I))) and (not answer or bool(SAYS.search(answer)) and not owns_up(answer))
 
 
 def denies(answer, trail, bad):
     """True if everything he tried went wrong, but his answer says that it worked."""
     done = did(trail)
-    return bool(done) and all(s.startswith(bad) for s in done) and bool(SAYS.search(answer)) and not OWNS_UP.search(answer)
+    return bool(done) and all(s.startswith(bad) for s in done) and bool(SAYS.search(answer)) and not owns_up(answer)
 
 
 def went(trail, answer, bad):

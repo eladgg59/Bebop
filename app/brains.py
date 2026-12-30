@@ -484,9 +484,44 @@ def ask(b, system, messages, tools, most, think=True):
     return ask_haiku(system, messages, tools, most, think) if b == "haiku" else ask_gemini(b, system, messages, tools, most, think)
 
 
+CLIENT = {"key": None, "it": None}    # one for all requests: loading Anthropic's package and a new connection each time cost seconds
+
+
 def client(timeout):
     import anthropic
-    return anthropic.Anthropic(api_key=key("haiku"), timeout=timeout, max_retries=1)
+    k = key("haiku")
+    with LOCK:
+        if CLIENT["key"] != (k, timeout):
+            CLIENT.update(key=(k, timeout), it=anthropic.Anthropic(api_key=k, timeout=timeout, max_retries=1))
+        return CLIENT["it"]
+
+
+def get_ready():
+    """Loads what Haiku needs in the background and says hello to Anthropic, which costs nothing. On 30 December 2026 the first request after a start took 22 seconds, the next one 2.
+    Returns a line with the times for check.txt, or "" if Haiku can't be asked now. With a model of this PC chosen, nothing leaves the PC."""
+    if DATA["pick"] in HOME or why_not("haiku"):
+        return ""
+    start = time.time()
+    try:
+        it = client(60)
+        loaded = time.time()
+        it.with_options(timeout=30, max_retries=0).models.retrieve(BRAINS["haiku"]["model"])
+        how = f"connected in {time.time() - loaded:.1f} s"
+    except Exception as e:    # only a warm-up: a real request will tell what is wrong
+        if "loaded" not in locals():
+            return f"haiku: not ready, {type(e).__name__}"
+        how = f"no connection after {time.time() - loaded:.1f} s, {type(e).__name__}"
+    return f"haiku: loaded in {loaded - start:.1f} s, {how}"
+
+
+SLOW = "is too slow right now"
+
+
+def patience(b, think=False):
+    """How many seconds Google gets. Two of its models once took 45 seconds each to give nothing, so the second one gets little time when the first was just too slow."""
+    if any(x != b and time.time() < RESTS.get(x, (0, ""))[0] and RESTS[x][1] == SLOW for x in GOOGLE):
+        return 12
+    return 40 if think and b != "gemini" else 20
 
 
 def picture_size(url):
@@ -687,7 +722,7 @@ def ask_gemini(b, system, messages, tools, most, think=False):
         body["tools"] = tools
     req = urllib.request.Request(GEMINI + "chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + key(b)})
     try:
-        with urllib.request.urlopen(req, timeout=45 if new else 60) as r:
+        with urllib.request.urlopen(req, timeout=patience(b, think)) as r:
             got = json.load(r)
         choice = got["choices"][0]
         msg = choice.get("message") or {}
@@ -696,7 +731,7 @@ def ask_gemini(b, system, messages, tools, most, think=False):
         raise Unavailable from None
     except (OSError, ValueError, KeyError, IndexError) as e:
         slow = isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
-        rest(b, 120 if slow else 30, "is too slow right now" if slow else "can't be reached")
+        rest(b, 300 if slow else 30, SLOW if slow else "can't be reached")
         raise Unavailable from None
     u = got.get("usage") or {}
     count(b, u.get("prompt_tokens") or 0, answer=max(u.get("completion_tokens") or 0, (u.get("total_tokens") or 0) - (u.get("prompt_tokens") or 0)))

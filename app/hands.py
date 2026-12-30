@@ -309,6 +309,7 @@ class Task:
         self.tools = self.may_type = True
         self.words = None    # what the user said, when the model decides what to do
         self.said = ""    # his exact words, also when the program itself knows what to do
+        self.told = []    # his own answers before this one
         self.heard = []    # what was said before, to repair names that were heard wrong
         self.closed = self.all_ok = False    # did he close something already, and may he close all of them
         self.newest = None    # which picture the model has: (how many steps ago, screen)
@@ -358,10 +359,11 @@ class Task:
         if len(said) <= 200 or "```" in said:
             return said
         kept = ""
-        for one in re.split(r"(?<=[.!?…])[\"'”’)]*\s+", said.split("\n\n")[0].strip()):
+        for one in re.split(r"(?:(?<=[.!?…])|(?<=[.!?…][\"'”’)]))\s+", said.split("\n\n")[0].strip()):
             if kept and (len(kept) >= 90 or len(kept) + len(one) > 200):
                 break
             kept = f"{kept} {one}".strip()
+        kept = re.sub(r"(?<=[.!?])\s+[^.!?]*:$", "", kept)    # "Here's why:" and then nothing
         return kept if len(kept) >= 15 else said
 
     SERVICE = re.compile(r"(?:(?<=[.!?])\s+|\n+)(?:(?:so|now|and),? )?(?:what(?:'s| is) next(?: on (?:the|your) \w+)?|what(?: else)? (?:would you like|do you want)(?: me)? to do(?: next| now)?|what (?:else )?can i (?:help you with|do for you)(?: today| now| next)?"
@@ -372,6 +374,9 @@ class Task:
         """Without emojis and stars. The 9B likes them, although it's told not to, and nobody can say them."""
         said = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B50\u2B55\uFE0F\u200D]+", "", str(said))
         said = re.sub(r"(?<=\S)[ \t]{2,}(?=\S)", " ", said)
+        rest = re.sub(r"^(?:(?:okay|ok|alright|well),? )?(?:looking at|based on|from|in) (?:this|the|your) (?:screenshot|screen|image|picture)(?: here)?, (?:(?:i can see|i see|it (?:looks|seems) like|it appears)(?: that)? )?", "", said, count=1, flags=re.I)
+        said = rest[:1].upper() + rest[1:] if rest != said and len(rest) > 15 else said
+        said = re.sub(r"(?:(?<=[.!?] )|(?<=\n))(?:looking at|based on|from) (?:this|the|your) (?:screenshot|image|picture)(?: here)?, (\w)", lambda m: m[1].upper(), said, flags=re.I)
         while (m := Task.SERVICE.search(said)) and re.search(r"\w", said[:m.start()]):    # only at the end, and never the whole answer
             said = said[:m.start()].rstrip()
         return re.sub(r"[ \t]+(?=[.!?,\n]|$)", "", re.sub(r"(?<!\w)\*{1,2}(?=\S)([^*\n]+?)(?<=\S)\*{1,2}(?!\w)", r"\1", said)).strip()
@@ -426,8 +431,32 @@ class Task:
         names = "|".join(t["function"]["name"] for t in TOOLS)
         return bool(re.search(rf"</?(?:invoke|function_calls?|tool_use|tool_call|parameter|antml)\b|^\W*(?:{names})\s*[({{]|\"(?:name|tool)\"\s*:\s*\"(?:{names})\"", said))
 
+    DO_AGAIN = re.compile(r"(?:(?:bro|dude|man|yes|yeah|no|just|please|and|now|then)[, ]+)*(?:(?:do|send) (?:it|that|this)(?: (?:again|one more time|once more|another time|now|bro|dude|please|already))*|again|once more|one more time)(?: (?:bro|dude|please))?")
+
+    @classmethod
+    def anew(cls, history):
+        """A request that he repeats is a new one. With the old answers in front of it the model said "Already sent that one" and "Sent it again" without doing anything.
+        "Do it again" becomes the message he asked for before. Every message still waits for his Allow."""
+        mine = [i for i, m in enumerate(history) if m["role"] == "user" and isinstance(m["content"], str)]
+        if len(mine) < 2 or mine[-1] != len(history) - 1:
+            return history
+        same = lambda s: " ".join(re.findall(r"\w+", actions.plain(s)))
+        now = history[-1]["content"]
+        if cls.DO_AGAIN.fullmatch(actions.plain(now).strip(" ?!.,")):
+            first = next((i for i in reversed(mine[:-1]) if not cls.DO_AGAIN.fullmatch(actions.plain(history[i]["content"]).strip(" ?!.,"))), None)
+            asked = str(history[-2]["content"]).rstrip().endswith("?") and not re.search(r"\b(?:again|more)\b", now, re.I)    # "do it" can be the answer to a question
+            if first is None or asked or not MESSAGE.search(history[first]["content"]) or not honest.order(history[first]["content"]):
+                return history
+            now = history[first]["content"]
+        elif not honest.order(now):
+            return history
+        first = next((i for i in mine[:-1] if same(history[i]["content"]) == same(now)), None)
+        return history if first is None else [*history[:first], {**history[-1], "content": now}]
+
     def attempt(self, history, note=""):
         self.check()
+        history = self.anew(history)
+        self.told = [str(m["content"]) for m in history if m["role"] == "assistant"]
         messages = [{"role": "system", "content": SYSTEM}] + list(history)    # ask_model writes in which model it is
         self.words = str(messages[-1]["content"]) if history else ""
         self.heard = self.heard or [str(m["content"]) for m in history[:-1]]
@@ -887,6 +916,7 @@ class Task:
 
     def direct(self, name, fn):
         """Runs one of the short jobs below, keeps it in the log, and says in plain words what stopped it."""
+        self.hold()
         try:
             said = fn()
         except (PermissionError, ValueError) as e:
@@ -898,6 +928,7 @@ class Task:
 
     def act(self, name, raw, picture=None):
         """Does one action. Returns (what the model is told, new picture or None)."""
+        self.hold()
         try:
             args = json.loads(raw) if isinstance(raw, str) and raw.strip() else raw or {}
             fn = getattr(self, "do_" + str(name), None)
@@ -1033,6 +1064,10 @@ class Task:
         """Starts a game. One that isn't installed needs the user's click first, and then Steam or Epic shows its own install window. It never buys."""
         if not game.installed:
             self.allow(f"{game.name[:60]} is in your {game.shop} library, but it isn't installed. Install it?\n{game.shop} will show you its install window first.")
+        win = game.installed and games.open_window(game, self.pc.windows())
+        if win:
+            self.ui.screen_mode()
+            return f"{game.name} is open already, so I brought it to the front." if self.pc.focus(win["id"]) else f"{game.name} is open already."
         self.ui.step(f"Starting {game.name[:40]}" if game.installed else f"Opening the install window of {game.name[:40]}")
         self.check()
         if not games.start(game):
@@ -1086,8 +1121,15 @@ class Task:
         self.pause(2)
         return "Opened it in the browser."
 
-    def address(self, url):
-        """Goes to a page in the tab that is open."""
+    def hold(self, win=None):
+        """Keys go only to this window from here on. If the user goes to another one, he stops instead of typing there. Without a window it's over."""
+        stay = getattr(self._pc, "stay", None)
+        if stay:
+            stay(win["id"] if win else 0)
+
+    def address(self, url, win):
+        """Goes to a page in the tab that is open in this window."""
+        self.hold(win)
         self.pc.keys("ctrl+l")
         self.pause(.2)
         self.pc.type(url, self.stop_flag.is_set)
@@ -1131,7 +1173,7 @@ class Task:
                 return None
             if url and not (url == self.MUSIC_AT["url"] and time.time() - self.MUSIC_AT["at"] < 15):    # the step before opened it just now
                 old = self.looks(self.pc.page(win["id"], True))
-                self.address(url)
+                self.address(url, win)
                 self.until(lambda: self.looks(self.pc.page(win["id"], True)) != old, 4)
                 self.MUSIC_AT.update(url=url, at=time.time())
             return win
@@ -1155,7 +1197,8 @@ class Task:
 
     def do_play_music(self, name="", kind=""):
         """Plays one of the user's own playlists, or else a song, and says what Windows reports is playing."""
-        game = games.exact(str(name or "")) if not kind and not re.search(r"\b(?:song|music|playlist|album|apple|spotify)\b", self.said or self.words or "", re.I) else None
+        name = games.asked(str(name or ""))[0] or name
+        game = games.exact(str(name or "")) or games.called(str(name or "")) if not kind and not re.search(r"\b(?:song|music|playlist|album|apple|spotify)\b", self.said or self.words or "", re.I) else None
         if game:    # "play Elden Ring"
             return self.launch(game)
         name = " ".join(str(name or "").split())
@@ -1171,7 +1214,7 @@ class Task:
                 return "I couldn't get Apple Music open in the browser."
             home, _ = self.on_page(win["id"], lambda th: next((t for t in th if t["link"] and re.search(r"/home/?(?:\?|$)", t["url"])), None), 6)
             if not (home and self.hit(home)):
-                self.address(actions.MUSIC)
+                self.address(actions.MUSIC, win)
             t, things = self.on_page(win["id"], music.last_played, 12)
             if not t:
                 self.trail.append(("page", f"{len(things)} things, no recently played {self.pc.page_error}"))
@@ -1194,7 +1237,7 @@ class Task:
         mine, things = self.on_page(win["id"], music.playlists, 6, still=True)
         fits = music.pick(name, mine)
         if not fits:    # the list on the side can be folded up or cut short
-            self.address(actions.MUSIC + "/library/playlists")
+            self.address(actions.MUSIC + "/library/playlists", win)
             self.pause(1)
             more, things = self.on_page(win["id"], lambda th: music.pick(name, music.playlists(th)), 8, still=True)
             mine = music.playlists(things) or mine
@@ -1280,6 +1323,7 @@ class Task:
         actions.about("browser")
         if not self.pc.focus(win["id"]):
             return "Windows didn't let me bring the browser to the front."
+        self.hold(win)
         name = lambda t: (videos.page_title(BROWSER_END.sub("", t)) or "YouTube")[:80]
         before = win["title"]
         if action == "home":
@@ -1287,7 +1331,7 @@ class Task:
             if not site:
                 return "I don't know the home page of this site. Which one do you mean?"
             self.ui.step("Going to the home page")
-            self.address(actions.SITES[site])
+            self.address(actions.SITES[site], win)
             nice = {"youtube": "YouTube", "github": "GitHub", "chatgpt": "ChatGPT"}.get(site, site.capitalize())
             return f"I went to the {nice} home page."
         if action in ("fullscreen", "exit_fullscreen"):
@@ -1475,6 +1519,7 @@ class Task:
         self.ui.screen_mode()
         if not self.pc.focus(win["id"]):
             return "Windows didn't let me bring Discord to the front."
+        self.hold(win)
         chat = discord_chat(self.pc.front())
         if not chat:
             return "No chat is open in Discord."
@@ -1624,13 +1669,19 @@ class Task:
         good = all(isinstance(n, (int, float)) and not isinstance(n, bool) and 0 <= n <= 1000 for n in (x, y))
         return (x, y, text) if good and text else None
 
-    def open_thing(self, name, steam=False):
-        """Opens something that is no program by the name he said: he may have heard it wrong, or it's something on the screen."""
+    def open_thing(self, name, steam=False, line=""):
+        """Opens something that is no program by the name he said: he may have heard it wrong, or it's something on the screen.
+        With his whole line it goes to Google when nothing here has that name. Without it nothing leaves the PC, like for his files."""
+        web = actions.on_web(line, name) if line and not steam else ""
+        if web and web.lower() != name.lower():    # "open google venom dunking"
+            return self.do_web_search(web)
         found = self.game(name, "Steam" if steam else "")
         if found:
             return found
         name = self.recall(name)
         if not steam and len(name.split()) > 5:
+            if web:
+                return self.do_web_search(web)
             raise AskModel
         if steam:
             win = next((i for i in self.pc.windows() if self.steam(i)), None)
@@ -1644,10 +1695,16 @@ class Task:
             said = self.click_named(name, True)
         except NoVision:
             said = ""
+        if web and said in ("No window is open.", "Windows didn't let me get to that window."):
+            said = ""
         if said:
             return said
         if self.steam(next(iter(self.pc.windows()), None)):
             return self.do_search_steam(name)
+        if web:
+            self.check()
+            said = self.quick("search", web)
+            return said if said.startswith("That didn't work") else f"Nothing here is called that, so I'm searching Google for {web}."
         return f"I couldn't find \"{name}\" on this PC, on the screen, in Steam or in Epic Games."
 
     def search(self, query):
@@ -1949,6 +2006,7 @@ class Task:
         self.ui.screen_mode()
         if not self.pc.focus(win["id"]):
             raise PermissionError("Windows didn't let me bring YouTube to the front.")
+        self.hold(win)
         if not self.pc.onto_page(win["id"]):
             raise PermissionError("I couldn't get to the video. Click on it once and ask me again.")
         self.check()
@@ -2242,6 +2300,7 @@ class Task:
             if not self.pc.focus(win["id"]) or self.pc.front()["title"] != win["title"]:
                 return "I couldn't get to that tab."
             self.ui.step(f"Closing the tab {win['title'][:40]}")
+            self.hold(win)
             self.pc.keys("ctrl+w")
             return "Closed that tab."
         if hits[0]["app"] in pclib.BROWSERS and self.words is not None and not re.search(r"\b(?:chrome|browser|google|edge|firefox|brave|opera|vivaldi)\b", self.words, re.I):
@@ -2286,6 +2345,7 @@ class Task:
         elif "\n" in text and front["app"] not in WRITERS:
             self.allow(f"Type this and press Enter in {front['title'][:60]}? That may send it.\n{text[:300]}")
         self.ui.step(f"Typing \"{text[:40]}\"")
+        self.hold(front)
         self.pc.type(text, self.stop_flag.is_set)
         self.check()
         return "Typed it."
@@ -2319,6 +2379,7 @@ class Task:
             if discord_chat(self.pc.front()) != chat:
                 raise PermissionError("another chat opened while waiting. Nothing was sent.")
         self.ui.step(f"Pressing {name}")
+        self.hold(front)
         self.pc.keys("+".join(ks))
         return f"Pressed {name}."
 
@@ -2344,6 +2405,7 @@ class Task:
         self.ui.screen_mode()
         if not self.pc.focus(win["id"]):
             return "Not sent: Windows didn't let me bring Discord to the front."
+        self.hold(win)
         before = chat = discord_chat(self.pc.front())
         if person and not is_them(chat):
             self.ui.step(f"Finding {person[:40]} on Discord")
@@ -2385,6 +2447,7 @@ class Task:
                     self.pc.keys("backspace")
             raise
         self.at_discord(chat)
+        self.hold(win)    # again: he may have thought about it for a while
         self.pc.keys("enter")
         return f"Sent to {chat[1]}."
 
@@ -2550,10 +2613,22 @@ class Task:
         return f"I think it's here: \"{text[:60]}\"."
 
     def do_draw_card(self, kind="", title="", items=None, shapes=None, unit="", say=""):
+        claimed = self.unread(str(title), str(say))
+        if claimed:
+            title, say = " ".join(self.SOURCE.sub("", str(title)).split()).strip(" -:,") or "From memory", f"This is from my memory. I didn't look at {claimed.title()}."
         spec = ink.tidy(kind, title, items, shapes, unit)
         self.check()
         self.ui.card(spec, ink.about_last(self.words or "") and not re.search(r"\b(?:new|another)\b", self.words or ""))
         return ink.honest(ink.short(say, 300), "I drew it again.") or "Here you go."
+
+    SOURCE = re.compile(r"[,:]? ?(?:\b(?:straight |taken |right |directly )?(?:from|by|on|in|via|according to) )?(?:the )?\b(urban ?dictionary|wikipedia|reddit|google)\b(?:'s)?", re.I)
+
+    def unread(self, *said):
+        """The source that a card names although nobody read it, or "". What he said himself before doesn't count as reading."""
+        m = next((m for m in map(self.SOURCE.search, said) if m), None)
+        if not m or any(n == "looked" for n, _ in self.trail) or any(m[1].lower().replace(" ", "") in t.lower().replace(" ", "") for t in self.told):
+            return ""
+        return m[1]
 
     # ---- plain shapes
     def monitor(self, name, here=None):

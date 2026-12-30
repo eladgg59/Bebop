@@ -7,6 +7,7 @@ import actions
 import ink
 
 SEE = re.compile(r"\b(?:screen|monitor|see|look|looking at|showing)\b")
+BYE = re.compile(r"^(?:oh |ok(?:ay)? |bye )*(?:i'll |i will |we'll )?see (?:you|ya|u)(?: (?:later|soon|then|around|next time|tomorrow|tonight|again|guys|bro))*$|^(?:(?:oh|ah|ok|okay|yeah),? )*i see$|\blong time no see\b|\bas you can see\b")
 POINT = re.compile(r"\b(?:this|that|these|those|here|it|he|she|they|him|her|them|on (?:the|my) (?:left|right|top|bottom))\b")
 QUESTION = re.compile(r"^(?:who|what|when|where|why|how|which|whose|does|did|is|are|was|were|has|am|any|anything)\b|^(?:do|have) (?:you|u|i|we|they|he|she|people|any)\b|^what's\b|^who's\b|^where's\b|^how's\b")
 TELL = re.compile(r"^(?:tell me|read|check|describe|count|click|select|choose|pick)\b")
@@ -53,7 +54,7 @@ def wanted(history, person=False):
     t = clean(line)
     if ink.wants(line):
         return ink.needs_screen(line)
-    if SEE.search(t) or more(history):
+    if SEE.search(BYE.sub(" ", t)) or more(history):
         return True
     m = OPENS.match(t)
     if m and actions.VAGUE.fullmatch(m[1]) and not actions.MORE.search(t):    # "open the game": which one is on the screen

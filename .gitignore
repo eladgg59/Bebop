@@ -8,6 +8,7 @@ app/btd6/
 app/devtycoon/
 app/playing/
 app/voice id/
+app/voice kept/
 app/my alarm.*
 app/cpu temperature/setup log.txt
 app/hand test/*.txt

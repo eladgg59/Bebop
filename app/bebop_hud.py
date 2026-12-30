@@ -73,7 +73,7 @@ STATES = {"idle": ("Ready", "#35d6ff"), "thinking": ("Thinking", "#ffb84d"),
           "alarm": ("Time's up", "#ff6f9f")}
 SKY = "#04101d", "#0c4a72", "#0b3358", "#0a4a55"    # skin.py changes these, with ACCENTS and STATES
 FRAME = (14, 46, 72, 205), (5, 20, 36, 215)
-CARD_AGAIN = re.compile(r"(?:(?:make|create|show|give|draw)(?: me)? |put (?:it|that|this) (?:on|in) )(?:a |the |that )?card(?: (?:of|for|about|with|on) (?:it|that|this|him|her|them))?|(?:make|turn) (?:it|that|this) (?:into )?a card")
+CARD_AGAIN = re.compile(r"(?:(?:yes|yeah|yep|sure|ok|okay|and|now)[, ]+)*(?:(?:make|create|show|give|draw)(?: me)? |put (?:it|that|this) (?:on|in) )(?:a |the |that )?card(?: (?:of|for|about|with|on) (?:it|that|this|him|her|them))?|(?:make|turn) (?:it|that|this) (?:into )?a card")
 DEFAULT = [
     ["stats", 0, 0, 6, 6, 0], ["core", 6, 0, 12, 9, 0], ["clock", 18, 0, 6, 3, 0],
     ["timers", 18, 3, 6, 5, 3], ["brain", 0, 6, 6, 5, 5], ["todo", 18, 8, 6, 8, 2],
@@ -1957,6 +1957,10 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         self.skin_at, self.typed = 0.0, False    # when the look changed, if nothing else was asked since. typed: is this request from the keyboard?
         self.draft = None, None    # the title of a card that is still being written, and the card before
         self.told_of = None, 0.0    # the last topic he told about, and when
+        self.hushed = 0.0    # when the user last told him to shut up
+        self.him_at = self.full_at = 0.0    # when Bebop's own window was moved, and when the browser went full screen
+        self.sought = "", 0.0    # what he last wanted to open or find
+        self.said_last = "", 0.0
         self.tour = None    # the card with a topic that he's reading from now: (what its parts are called, the box)
         self.slow_told = False    # did he say that the model runs on the processor
         self.picked_at = 0.0    # when he last chose a video for the user
@@ -1993,6 +1997,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         self.write_check([people.summary()])
         if actions.WIN:
             threading.Thread(target=lambda: self.write_check([games.summary()]), daemon=True).start()
+        self.ready_online()
         self.whisper = speech.Speech(lambda line: self.please.emit(lambda: self.write_check([line])))
         if actions.WIN:
             self.whisper.start()
@@ -2265,6 +2270,48 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
             p.setCursor(Qt.ArrowCursor)
             p.update()
 
+    def meant_him(self, line):
+        """True if "full screen" was about Bebop's own window: right after he moved it, or as a correction ("No, not the browser, Bebop")."""
+        if self.playing:
+            return False
+        if time.time() - self.him_at < 60 and actions.JUST_FULL.fullmatch(actions.plain(line)):
+            self.stop(quiet=True)
+            self.answer_now(self.resize_himself("full"))
+            return True
+        if time.time() - self.full_at < 90 and actions.no_him(line):
+            self.full_at = 0.0
+            self.stop(quiet=True)
+
+            def swap(task):
+                task.trail.append(("browser", task.do_browser("exit_fullscreen")))
+                done, said = threading.Event(), []
+
+                def mine():
+                    said.append(self.resize_himself("full"))
+                    self.raise_()
+                    self.activateWindow()
+                    done.set()
+                self.please.emit(mine)
+                done.wait(4)
+                return said[0] if said else "I left full screen in the browser."
+            self.begin(line, swap)
+            return True
+        return False
+
+    def where_else(self, line):
+        """\"On Google\" right after "Open KSP" means to look for KSP there."""
+        where, (name, at) = actions.where_else(line), self.sought
+        if where and name and time.time() - at < 120:
+            self.sought = name, time.time()
+            return f"search {name} on {where}"
+        self.sought = "", 0.0
+        cmd = actions.parse(line)
+        if cmd and cmd[0] in ("open", "search") and not actions.site_of(cmd[1]):
+            self.sought = cmd[1], time.time()
+        elif cmd and cmd[0] == "tool" and cmd[1][0] == "open_youtube":
+            self.sought = cmd[1][1]["search"], time.time()
+        return line
+
     def toggle_full(self):
         self.setWindowState(self.windowState() ^ Qt.WindowFullScreen)    # so it goes back to how it was, also to maximized
 
@@ -2272,6 +2319,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         """His own window: full, back, big, or show for as it is. Returns what to say."""
         now = self.windowState() & ~Qt.WindowMinimized
         full, big = bool(now & Qt.WindowFullScreen), bool(now & Qt.WindowMaximized)
+        self.him_at = time.time()
         want = {"full": now | Qt.WindowFullScreen, "big": Qt.WindowMaximized, "back": now & ~Qt.WindowFullScreen if full else Qt.WindowNoState}.get(how, now)
         self.setWindowState(want)
         if how == "full":
@@ -2491,7 +2539,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
                 t["warned"] = True
                 self.save()
                 name = re.sub(r"^(\d+) minutes$", r"\1 minute", t["label"])
-                name = "timer" if name.lower() == "timer" else name + " timer"
+                name = (re.sub(r"\s*\btimer$", "", name, flags=re.I) + " timer").strip()    # "1 hour timer" is a timer already
                 self.remind(f"{'One minute' if t['end'] - now > 50 else 'Less than a minute'} left on your {name}.", 6000)
         self.abilities_tick()
         if self.ticks % 60 == 0 and self.map and self.look != "all" and self.map_at is None and not self.isMinimized():
@@ -2577,6 +2625,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
             if again or was != b and "big" in (was, b):    # the model program keeps one model loaded. Leaving the 9B also gives its memory back
                 self.load_local("big" if b == "big" and not why else "local")
                 line += " It takes up to 20 seconds to load." if b == "big" and not why else ""
+            self.ready_online()
             skydive.BIG["name"] = None    # what counts as bigger depends on this choice
             self.note(f"Changed to {name}")
             if not quiet:
@@ -2875,13 +2924,22 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
             self.tell(line, "You")
         if actions.hush(line):    # only his voice: a game or a task goes on
             self.ears.tell(do="hush")
+            self.hushed = time.time()
             return self.bar.finish("Okay") if not self.task else None
         if actions.just_stop(line) and not self.task and time.time() - self.pause_at < 60:    # "Pause" and then "can you stop" is about what plays
             line = "pause"
         if actions.just_stop(line):
             return self.stop()
+        if self.task and not quiet and line == self.said_last[0] and time.time() - self.said_last[1] < 15 and not actions.just_stop(line) and not self.playing and not self.task.waiting and not self.bar.question:
+            return self.note("Still on it")    # "any new mail" three times in a row started it three times
+        self.said_last = line, time.time()
+        if self.meant_him(line):
+            return
+        moved = self.him_at
         if self.about_floats(line):    # also while he plays or works
             return
+        self.him_at = 0.0 if self.him_at == moved else self.him_at    # something else came in between
+        line = self.where_else(line)
         if self.tour and not quiet:    # something new: he stops reading from the card
             self.tour[1].point(None)
             self.tour = None
@@ -2915,6 +2973,16 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         if self.about_himself(line):
             return
         self.skin_at = 0.0
+        at = webfind.link(line)
+        if at:
+            self.stop(quiet=True)
+            return self.begin(line, lambda task: self.read_page(task, at, line))
+        slang = webfind.urban(line, self.told_of[0]["title"] if self.told_of[0] and time.time() - self.told_of[1] < 600 else "")
+        if slang and not people.mentioned(slang):
+            self.stop(quiet=True)
+            return self.begin(line, lambda task: self.find_slang(task, slang))
+        if webfind.deep(line) == "":    # the model would only say that it searched
+            return self.answer_now("What should I search for?")
         topic = tellme.wants(line)
         mine = askfiles.sure(askfiles.parse(line, bool(self.current_file())), self.every[0] if self.every else ()) or re.search(r"\w\.[a-z][a-z0-9]{1,4}\b", line.lower())    # what he asks about his files never goes online
         if topic and not (mine and (tellme.WHAT.fullmatch(actions.plain(line).strip(" ?!.")) or "." in topic)):
@@ -2930,7 +2998,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         play = tycoon or btd6.wants(line)
         if play == "on":
             return self.start_playing(btd6)
-        other_game = play or playany.wants(line)
+        other_game = play or playany.wants(line) or self.open_already(line)
         if other_game == "on":
             return self.start_playing(playany)
         play = play or (other_game if self.game is playany else "")
@@ -2940,7 +3008,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
             return self.end_playing() if self.on_break else self.answer_now("I'm not playing right now.")
         if actions.new_chat(line):
             return self.new_chat()
-        if actions.not_english(line):
+        if actions.not_english(line) and not actions.parse(line):    # an English order can have a Hebrew name in it
             return self.answer_now("I only understand English.")
         mode = brains.asked_thinking(actions.plain(line))
         if mode:
@@ -3042,6 +3110,8 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         if cmd and cmd[0] == "desktop":
             return self.begin(line, lambda task: task.direct("desktop", task.show_desktop))
         if cmd and cmd[0] == "browser":
+            if cmd[1][0] == "fullscreen":
+                self.full_at = time.time()
             return self.begin(line, lambda task: task.one("browser", action=cmd[1][0], site=cmd[1][1]))
         if cmd and cmd[0] == "site":
             return self.begin(line, lambda task: task.one("open_site", address=cmd[1]))
@@ -3077,7 +3147,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
                 if not quiet:    # the music buttons stay silent
                     self.speak(answer) if self.voice else self.chime("done" if did else "failed")
                 return self.set_state("working" if did else "speaking", 1500)
-            return self.begin(line, lambda task: task.direct("open", lambda: task.open_thing(cmd[1])))
+            return self.begin(line, lambda task: task.direct("open", lambda: task.open_thing(cmd[1], line=line)))
         if skydive.steam(line):
             return self.begin(line, lambda task: task.one("search_steam", name=skydive.steam(line)))
         if self.dive and self.last_diver and not self.on_break and time.time() - self.last_dive[1] < 300 and skydive.WRONG.fullmatch(actions.plain(line)):
@@ -3090,6 +3160,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
             return self.begin_dive(line)
         self.begin(line)
 
+    QUIET = 120    # seconds after "shut up" in which he only answers questions and requests
     REMEMBER, MOST = 600, 8    # he keeps the last 8 messages, and nothing older than 10 minutes
 
     # ---- playing BTD6, Game Dev Tycoon or any other game by himself
@@ -3164,6 +3235,21 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         self.task.playing = btd6.Soon()    # until the player itself is there
         self.set_state("working")    # begin() said "thinking", and a game that is open already may never report a step
         ready.set()
+
+    def open_already(self, line):
+        """"on" if he says "play Plague Inc" while it's open: then he wants Bebop to play it. Only for games that Bebop has a guide for."""
+        cmd = actions.parse(line)
+        if not cmd or cmd[0] not in ("music", "game") or not re.match(r"play\b", actions.plain(line)) or re.search(r"\b(?:song|music|playlist|album)\b", line, re.I):
+            return ""
+        name = games.asked(cmd[1][0])[0]
+        game = games.exact(name) or games.called(name)
+        if not game or not (playany.gamelinks.named(game.name) or playany.read_guide(game.name)):
+            return ""
+        if not games.open_window(game, playany.windows_now()):
+            return ""
+        playany.ASKED.clear()
+        playany.ASKED.update(name=game.name)
+        return "on"
 
     def flip_playing(self):
         """The switch: play, pause, go on."""
@@ -3311,6 +3397,14 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         self.task.said, self.task.heard = line, [m["content"] for m in self.history[:-1]]
         threading.Thread(target=self.think, args=(self.job, self.task, [{"role": m["role"], "content": m["content"]} for m in self.history], work), daemon=True).start()
 
+    def ready_online(self):
+        """Loads what the online model needs, so the first question doesn't wait 20 seconds for it."""
+        def go():
+            line = brains.get_ready()
+            if line:
+                self.please.emit(lambda: self.write_check([line]))
+        threading.Thread(target=go, daemon=True).start()
+
     def get_ready(self, _=None):
         """The user started typing or talking, so the model gets ready now and not after he's done."""
         if self.brain == "ready" and brains.now() in brains.HOME and not self.task and time.time() - hands.LAST["at"] > 45:
@@ -3364,7 +3458,9 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
             self.answered.emit(job, "Okay, I stopped.", False)
         except hands.NoVision:
             self.answered.emit(job, yours.fill("I need to see the screen for that, and the model in $MODELAPP can't look at pictures. Load a Qwen with vision, like Qwen3.5-9B, and ask me again."), False)
-        except (OSError, KeyError, IndexError, ValueError, TypeError):
+        except (OSError, KeyError, IndexError, ValueError, TypeError) as e:
+            if isinstance(e, PermissionError) and e.errno is None:    # he said no, or a safety rule did. Windows' own errors have a number. This once blamed the local model
+                return self.answered.emit(job, hands.Task.plain_words("", f"Not done: {e}"), False)
             online = [f"{brains.short(b)} {brains.why_not(b)}. " for b in brains.order() if b not in brains.HOME and brains.has_key(b) and brains.why_not(b)]
             self.answered.emit(job, "".join(online) + yours.fill("My local brain isn't answering. Check that $MODELAPP is open with Qwen loaded and its server on. Simple commands still work without it."), False)
         except Exception as e:
@@ -3477,6 +3573,10 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         topic, at = self.told_of
         after = lambda m: m["role"] == "user" and m.get("at", 0) > at and not actions.small_talk(str(m["content"])) and not webfind.FILLER.fullmatch(re.sub(r"[^a-z -]", "", str(m["content"]).lower()).strip())
         shown = any(isinstance(f.box, self.Topic) for f in self.floats)
+        if topic and shown and time.time() - at < 600 and webfind.just_more(line) and any(isinstance(f.box, self.Topic) and f.box.got.get("title") == topic["title"] for f in self.floats):
+            self.stop(quiet=True)    # the card is still there, so it's about that, whatever was said in between
+            self.begin(line, lambda task: self.find_more(task, topic, "more", ""))
+            return True
         if topic and time.time() - at < (600 if shown else 180) and not any(after(m) for m in self.history):    # nothing else came in between
             if CARD_AGAIN.fullmatch(actions.plain(line).strip(" ?!.")):    # the card is ready, no model has to draw it
                 self.stop(quiet=True)
@@ -3541,6 +3641,10 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         except (OSError, ValueError, KeyError, TypeError) as e:
             why = f"Wikipedia didn't answer: {type(e).__name__}: {e}"
         task.check()
+        if got and webfind.one_of(topic, got["title"]):    # he asked three times about the 5090 and heard about its whole series
+            said = self.find_one(task, topic, name, got)
+            if said:
+                return said
         if got:
             task.trail.append(("looked", f"card from Wikipedia: {got['title']}"))
             task.topic = got
@@ -3565,9 +3669,55 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
         task.no_look = True    # it's about the world, not about the screen
         raise hands.AskModel
 
+    def told(self, task, title, results, rules, question, fill, **more):
+        """An answer that the model writes from these results, with its card. "" if they have nothing."""
+        task.check()
+        said = webfind.answer(task.from_results(rules, webfind.question(question, results, "The question"), 400, fill), results) if results else None
+        if not said:
+            return ""
+        said["text"] = task.in_english(said["text"])
+        task.topic = {**webfind.card(title, said), **more}
+        return f"From {said['sites']}: {said['text']}"
+
+    def find_one(self, task, topic, name, got):
+        """One of the things on a page about many of them, such as the 5090. "" if the web has nothing, then the page is still better than that."""
+        name = name.upper() if re.search(r"\d", name) and len(name) < 9 else name
+        try:
+            fill = self.open_draft(task, name)
+            results = [r for r in webfind.web(f"{topic} {got['title']}", 1100) if all(n in r["title"] + r["text"] + r["url"] for n in re.findall(r"\d{3,}", topic))][:webfind.MOST]
+            said = self.told(task, name, results, webfind.HOW_RULES, f"What is special about the {name} itself, out of the {got['title']}? Its speed, memory, price and what it's good for", fill, links=got["links"])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            task.trail.append(("looked", f"the search didn't answer: {type(e).__name__}: {e}"))
+            return ""
+        task.trail.append(("looked", f"web, {name} itself: {len(results)} results, {'answered from them' if said else 'nothing about it'}"))
+        return said
+
+    def find_slang(self, task, word):
+        """What a word means by the Urban Dictionary. The model used to make this up."""
+        fill = self.open_draft(task, word.title())
+        try:
+            results = webfind.on_site(word, webfind.SITES["urban dictionary"], "urban dictionary")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            task.trail.append(("looked", f"the search didn't answer: {type(e).__name__}: {e}"))
+            return "The web search didn't answer, so I can't look at the Urban Dictionary. Try again in a bit."
+        said = self.told(task, word.title(), results, webfind.SLANG_RULES, f"What does \"{word}\" mean as slang?", fill, ask=f"{word} urban dictionary")
+        task.trail.append(("looked", f"urban dictionary: {len(results)} results, {'answered from them' if said else 'nothing about it'}"))
+        return said or f"I couldn't find \"{word}\" on the Urban Dictionary."
+
+    def read_page(self, task, url, line):
+        """A page he sent the address of. If it can't be read he says so, instead of telling what could be on it."""
+        name = webfind.in_link(url)
+        title = name[:1].upper() + name[1:] if name else webfind.site(url)
+        fill = self.open_draft(task, title)
+        results, how = webfind.read_link(url)
+        rest = " ".join(webfind.LINK.sub(" ", line).split())
+        said = self.told(task, title, results, webfind.PAGE_RULES, f"What does this page say about {title}?" + (yours.fill(f" $OWNER wrote: {rest}") if rest else ""), fill)
+        task.trail.append(("looked", f"{how}: {len(results)} results, {'answered from them' if said else 'nothing useful'}"))
+        return said or f"I couldn't read that page on {webfind.site(url)}. Open it on your screen and ask me about it, then I'll look."
+
     def find_way(self, task, how):
         """"How to ... in ...": from the web, since the model makes such things up. It answers by itself only if the web has nothing."""
-        title = how[:1].upper() + how[1:]
+        title = webfind.subject(how)
         fill = self.open_draft(task, title)
         try:
             results = webfind.web(how, 1100)[:webfind.MOST]
@@ -3581,7 +3731,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
             task.no_look = True
             raise hands.AskModel
         said["text"] = task.in_english(said["text"])
-        task.topic = webfind.card(title, said)
+        task.topic = {**webfind.card(title, said), "ask": how, "asked": True, "seen": [r["url"] for r in results]}
         return f"From {said['sites']}: {said['text']}"
 
     def more_about(self, topic):
@@ -3600,16 +3750,18 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
             task.trail.append(("looked", f"the search didn't answer: {type(e).__name__}: {e}"))
             return "The web search didn't answer. Try again in a bit."
         task.check()
-        close = [r for r in results if webfind.about_it(topic["title"], r)]
-        results = (close if close or topic.get("from") else results)[:webfind.MOST]    # a name that Wikipedia doesn't know could be somebody else
+        close = results if topic.get("asked") else [r for r in results if webfind.about_it(topic["title"], r)]    # no page has all the words of a question like "best value laptop"
+        results = close if close or topic.get("from") else results    # a name that Wikipedia doesn't know could be somebody else
+        seen = topic.get("seen") or []
+        results = (results if ask else webfind.fresh(results, seen))[:webfind.MOST]
         known = " ".join(w for part in (topic, *(topic.get("more") or [])) for w in part["story"])[:1500]
         words = webfind.question(look, results, yours.fill(f"It's about {topic['title']}.\n$OWNER was told already: {known}\nThe question") if ask else yours.fill(f"$OWNER was told already: {known}\nTell more about"))
         said = webfind.answer(task.from_results(rules, words, most, fill), results) if results else None
         task.trail.append(("looked", f"web, {how}: {len(results)} results, {'answered from them' if said else 'nothing about it'}"))
         if not said:
-            return "I found nothing about that on the web." if ask else f"I found nothing more about {topic['title']} on the web."
+            return "I found nothing about that on the web." if ask else f"That's all I found about {topic['title']}. Ask me something exact about it and I'll look for that."
         said["text"] = task.in_english(said["text"])
-        task.topic = webfind.add(topic, how, ask, said)
+        task.topic = {**webfind.add(topic, how, ask, said), "seen": [*seen, *(r["url"] for r in results)]}
         return f"From {said['sites']}: {said['text']}"
 
     @staticmethod
@@ -3776,7 +3928,7 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
             self.update()
         elif kind == "voiced":
             self.speed(f"voice: {e.get('took', 0)} ms until he starts talking" + (", kept from before" if e.get("kept") else "") +
-                       (f" (headset ready after {e['headset']}, first sound came after {e['first']}, {e['cut']} of silence cut)" if "first" in e else ""))
+                       (f" (headset ready after {e['headset']}, first sound came after {e['first']}, {e['cut']} of silence cut, connection {'open already' if e.get('warm') else 'new'})" if "first" in e else ""))
         elif kind in ("saying", "said"):    # part of a card
             self.on_tour(e)
         elif kind == "spoke":
@@ -3791,11 +3943,21 @@ class Hud(QWidget, abilities_page.Abilities, floats.Floats, shortcuts.Shortcuts)
             self.speed(f"hearing: {e.get('took', 0)} ms to turn {e.get('long', 0)} s of speech into text on the {e.get('on')}")
             self.bar.step(f"\"{e['text'][:80]}\"")
             self.bar.gone.start(4000)
+            e["text"] = actions.heard_right(e["text"])
             word = re.sub(r"[^a-z ]", "", e["text"].lower()).strip()
             if word in ("no", "nope") and self.bar.question:    # saying no is always safe. Yes still needs a click.
                 return self.bar.refuse("his voice")
             if word in ("yes", "yeah", "yep", "yup", "sure", "no", "nope", "yes please", "no thanks") and not self.task and time.time() - self.asked > 45:
                 return    # nobody asked anything, so it was meant for someone else
+            asked = bool(self.log) and self.log[-1][0] == "Bebop" and self.log[-1][1].rstrip().endswith("?")
+            if not e.get("named") and not asked and not self.bar.question and not self.playing and not (self.task and self.task.waiting):
+                if actions.unfinished(e["text"]):    # "Okay, so I think I'm like": he's thinking, or talks to somebody else
+                    return self.note("Kept quiet: that broke off")
+                if actions.mumbled(e["text"]):    # "Inch don't care, resolucía": another language, written down as English
+                    return self.note("Kept quiet: I didn't get that")
+                if time.time() - self.hushed < self.QUIET and not actions.asks_him(e["text"]) and not honest.order(e["text"]) and not webfind.follow(e["text"], (self.told_of[0] or {}).get("title", "")):
+                    return self.note("Kept quiet after shut up")
+            self.hushed = 0.0
             job = self.job
             self.say(e["text"])
             if self.task and self.job != job:

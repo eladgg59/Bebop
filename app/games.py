@@ -344,6 +344,34 @@ def exact(want):
     return next((g for g in installed() if plain(g.name) == plain(want)), None) if len(plain(want)) > 1 else None
 
 
+OPEN_NOW = re.compile(r"[ ,.]*\b(?:(?:but |and |cause |because )?(?:it'?s|it is|its) (?:already )?(?:open(?:ed)?|running|on)(?: already| now)?|already (?:open(?:ed)?|running))$", re.I)
+
+
+def asked(name):
+    """(the game's name, did he say that it's open) for "Plague Inc evolved its open already"."""
+    name = " ".join(name.split())
+    short = OPEN_NOW.sub("", name).strip()
+    return (short, True) if short and short != name else (name, False)
+
+
+def called(want):
+    """The installed game that starts with these words, also with a typo: "plauge inc" is "Plague Inc: Evolved". Two words at least, so "play thunder" stays a song."""
+    w = videos.words(want)
+    if len(w) < 2:
+        return None
+    fits = lambda g: len(g) >= len(w) and w[0][:1] == g[0][:1] and any(a == b for a, b in zip(w, g)) and all(a == b or min(len(a), len(b)) > 3 and videos.alike(a, b) >= .8 for a, b in zip(w, g))
+    hits = [g for g in installed() if fits(videos.words(re.sub(r"[™®©'’]", "", g.name)))]
+    return hits[0] if len(hits) == 1 else None
+
+
+def open_window(game, windows):
+    """The window of this game if it's running, or None."""
+    plain = lambda s: "".join(videos.words(re.sub(r"[™®©'’]", "", s)))
+    want = plain(game.name)
+    no = re.compile(r"explorer|steam|epic|chrome|edge|firefox|opera|brave|vivaldi|discord|notepad|code|claude|python", re.I)
+    return next((w for w in windows if not no.search(w.get("app") or "") and (plain(w["title"]) == want or len(plain(w["title"])) > 6 and (want.startswith(plain(w["title"])) or len(want) > 6 and plain(w["title"]).startswith(want)))), None)
+
+
 def start(game):
     """Hands the game to Steam or Epic Games. For one that isn't installed that opens their own install window."""
     if not WIN:

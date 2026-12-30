@@ -412,6 +412,40 @@ def chatter(text, before=""):
 FILLER = re.compile(r"^(?:eh|uh|um|umm|er|hmm|no|nah|actually|okay|ok|hey|hi|hello|yo|so|well|alright|please|bebop|can you|could you|can u|would you|will you|i want you to|i need you to|i'd like you to|now|just|go ahead and|try to|look at (?:my|the) screen(?: and)?)\b[,.! ]*", re.I)
 
 
+# a sentence that breaks off: "Okay, so I think I'm like". He was thinking, or talking to somebody else
+CUT_OFF = re.compile(r"\b(?:(?:i'm|i am|was|were|be|just|it's|is|are|and|so) like|(?<!think )(?<!hope )(?<!guess )(?<!said )(?<!told you )(?<!even )so|such as|and|but|because|cause"
+                     r"|(?<!want )(?<!have )(?<!need )(?<!love )(?<!like )(?<!going )(?<!used )(?<!got )(?<!able )(?<!supposed )to|the|a|an|i'm|i am|if|or|my|your|than|we're|they're)$")
+BARE = re.compile(r"(?:(?:can|could|will|would) you|tell me|show me|give me|i want(?: to| you to)?|i need(?: to| you to)?|let me|let's)")
+ASKING = re.compile(r"(?:what|who|whose|where|when|why|how|which|is|are|am|was|were|do|does|did|can|could|will|would|should|have|has|tell|explain|show|give|let|remind|help|say|read|check|roast|i want|i need|i'd like)\b")
+
+
+def unfinished(text):
+    """Did this spoken sentence break off before it asked for anything? Then he stays quiet instead of guessing."""
+    t = " ".join(re.sub(r"[^\w' ]", " ", text.lower().replace("’", "'")).split())
+    if re.search(r"\bbebop\b", t) or text.rstrip().endswith("?"):
+        return False
+    t = plain(t)
+    return bool(BARE.fullmatch(t)) or bool(CUT_OFF.search(t)) and len(t.split()) > 2 and not ASKING.match(t) and not parse(text)
+
+
+# words that say it isn't something to look for on the web: talk ("open your mouth"), his own files and places on this PC
+NOT_WEB = re.compile(r"\b(?:you|your|yours|me|my|mine|i|i'm|we|us|our|he|she|him|her|them|they|it|this|that|these|those|up|here|there|where|which|who|what|when|if|because|mouth|eyes|door|window|windows|tabs?|files?|folders?|documents?|settings?|chats?|channel|server|dms?|messages?|mails?|emails?|calls?|password|passwords)\b")
+
+
+def on_web(line, name):
+    """What to search on Google when nothing on this PC is called that ("open venom dunking on spiderman"), or ""."""
+    said = re.sub(r"^(?:open|launch)(?: up)? ", "", plain(line).replace("’", "'"))
+    if NOT_WEB.search(said) or NOT_WEB.search(name.lower()) or MORE.search(said):
+        return ""
+    return meant(re.sub(r"^google (?:search )?(?:for )?(?!(?:drive|docs|maps|earth|play|photos|translate|calendar|sheets|slides|meet|home|classroom|account|search)\b)", "", name, flags=re.I).strip())
+
+
+def asks_him(text):
+    """Is it a question or a request, and not just something he says? Right after "shut up" only these get an answer."""
+    t = plain(text).replace("’", "'")
+    return "?" in text or bool(re.search(r"\bbebop\b", text, re.I)) or bool(ASKING.match(t)) or bool(hello(text) or new_chat(text) or parse(text))
+
+
 def plain(text):
     """The request without the polite words around it: "Okay, can you go to Discord?" becomes "go to discord"."""
     t = " ".join(text.lower().split()).strip(" .!?,")
@@ -686,6 +720,36 @@ def himself(text):
 THE_PC = r"(?:(?:the|my|this|your) )?(?:pc|computer|machine|laptop|system)"
 
 
+JUST_FULL = re.compile(r"(?:(?:go|make it|and|now|in|to) )*full[ -]?screen(?: mode)?")
+
+
+def no_him(text):
+    """Is it "No, not the browser, Bebop" or "I meant you"? Only asked right after the browser went full screen."""
+    t = " ".join(re.sub(r"[^\w' ]", " ", text.lower().replace("’", "'")).split())
+    him = r"(?:bebop(?:'s)?(?: (?:app|window|screen))?|you|yourself|your(?: own)? (?:app|window|screen))"
+    not_it = r"not (?:(?:the|my|this|that) )?(?:browser|chrome|google|video|youtube|twitch|tab|website|page|that|this|it)"
+    return bool(re.fullmatch(rf"(?:(?:no|nah|bro|dude|wait) )*(?:{not_it} (?:(?:but|i (?:meant|mean|said)) )*{him}|i (?:meant|mean|said) {him}|{him} {not_it}|{him} i (?:meant|mean|said))(?: full ?screen)?", t))
+
+
+def where_else(text):
+    """google or youtube for "On Google" and "search it on YouTube", which is about what he wanted just before. Otherwise ""."""
+    t = plain(text).replace("you tube", "youtube")
+    m = re.fullmatch(r"(?:(?:no|then|so|just|try|i mean|i meant)[, ]+)*(?:(?:(?:open|search|look|find|show|google|check|try)(?: (?:for )?(?:it|that|this|me))*(?: up)? )?(?:on|in|with) (?:the )?(google|youtube)|(google) (?:it|that|this))", t)
+    return (m[1] or m[2]) if m else ""
+
+
+def heard_right(text):
+    """What speech recognition makes of "full screen" when it's said quickly: "Full-Skin"."""
+    if re.fullmatch(r"\W*say mo[eoa]?\W*", text, re.I):    # "Say more"
+        return "Say more"
+    return "Full screen" if re.fullmatch(r"\W*(?:full|fool)[ -]?(?:skin|skins|scream|screens|scre+n|spring)\W*", text, re.I) else text
+
+
+def mumbled(text):
+    """Are there letters in it that English doesn't have, and is it no order? Then it was another language that got written down as English."""
+    return bool(re.search(r"[À-ÖØ-öø-ɏ]", text)) and not re.search(r"\b(?:pok[eé]mon|caf[eé]|beyonc[eé]|fianc[eé]e?|d[eé]j[aà])\b", text, re.I) and not asks_him(text)
+
+
 def shut_down(t):
     """"shut down", "restart" or "sleep" if he asks that of the whole PC, otherwise "". The model once said that it can't, although it can."""
     if re.fullmatch(rf"(?:shut ?down|shutdown|turn off|power off|switch off|power down) {THE_PC}|(?:shut|turn|switch|power) {THE_PC} (?:down|off)|shut ?down windows", t):
@@ -711,7 +775,7 @@ def parse(text):
             return again
     if web_address(text):
         return "site", web_address(text)
-    t = plain(text)
+    t = re.sub(r" \((on|in|from) (steam|epic(?: games)?)\)", r" \1 \2", plain(text))
     if LIBRARY.fullmatch(t) and ("steam" in t or OPENED["name"] == "steam" and time.time() - OPENED["at"] < 600):
         return "steam_library", None
     asked = timer_question(t)
@@ -768,6 +832,13 @@ def parse(text):
     m = re.fullmatch(r"(?:open(?: up)?|search(?: up)?(?: for)?|look(?: up)?(?: for)?|find(?: me)?|show me|google|type|put|write) (?!(?:on|in) google)(.+?) (?:on|in|with|using|into) (?:the )?google(?: search| chrome| tab)?", t) \
         or re.fullmatch(r"(?:search|look|find|go|open)(?: up)?(?: (?:on|in|to))? google (?:and (?:search(?: up)?(?: for)?|look up|look for|find|type(?: in)?)|for) (.+)|search (?:on|in) google (.+)", t)
     what = next((g for g in m.groups() if g), "") if m else ""
+    if not m:    # "open venom dunking on spiderman google", without "on"
+        m = re.fullmatch(r"(?:open(?: up)?|show me|find(?: me)?|look up) (?!(?:up|google)\b)(.+?) (google|youtube|you tube)", t)
+        if m and (MORE.search(m[1]) or re.search(r"(?:^|\b)(?:the|my|a|an|new|another|up|your|this|that|and|or|to|with|from|about|for|in|on|of|no|not|hey|okay)$", m[1])):
+            m = None
+        if m and m[2] != "google":
+            return "tool", ("open_youtube", {"search": m[1], "play": t.startswith("open")})
+        what = m[1] if m else ""
     if what and not MORE.search(what):
         if t.startswith("open") and site_of(what):
             return "open", site_of(what)
@@ -784,6 +855,8 @@ def parse(text):
         return "temps", None
     m = re.match(r"(open|play|put on|watch|show me|find|look up|search(?: for)?) (?:up )?(?:the (?:song|video) )?(.+?) (?:on|in|from) (?:youtube|you tube)$", t) \
         or re.match(r"(?:open|go to|search) (?:on )?(?:youtube|you tube) (?:for|and (search for|search|play|open|find|put on)) (.+)$", t)
+    if not m:    # "search on youtube cats" once searched Google for "on youtube cats"
+        m = re.match(r"()(?:(?:search|look|find)(?: up| for)? (?:on |in )?(?:youtube|you tube)|(?:on |in )(?:youtube|you tube),? (?:search(?: up| for)?|look up|find))(?: for)? (?!and\b|then\b)(.+)$", t)
     if m and not MORE.search(m[2]) and not re.fullmatch(r"(?:a |some |any |another )?(?:it|this|that|something|videos?|songs?|music)", m[2]):
         return "tool", ("open_youtube", {"search": m[2], "play": not (m[1] or "search").startswith(("search", "find", "look"))})
     m = re.fullmatch(r"(?:open|launch|start|run|play|boot|load|fire)(?: up)? (?:me )?(?:the |a |my )?(?:video ?|steam |epic )?game (?:called |named )?((?!that\b|i\b|on\b|in\b|we\b|you\b|from\b|for\b|again\b|please\b|right\b|now\b|with\b|which\b|bar\b|pass\b).+)", t) \
